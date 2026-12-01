@@ -64,7 +64,7 @@ struct TagEditorPopover: View {
                     .padding(.horizontal, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(highlighted ? Color.white.opacity(0.12) : Color.clear)
+                            .fill(highlighted ? Color.primary.opacity(0.12) : Color.clear)
                     )
                     .contentShape(Rectangle())
                 }
@@ -104,7 +104,7 @@ struct TagEditorPopover: View {
                 Text(key)
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 3)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.1)))
             }
             .foregroundColor(.secondary)
         }

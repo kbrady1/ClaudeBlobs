@@ -5,13 +5,15 @@ struct BoardView: View {
     @ObservedObject var store: AgentStore
     @ObservedObject var tagStore: TagStore
     @ObservedObject var themeConfig: ThemeConfig
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let palette = themeConfig.appTheme.palette(for: colorScheme)
         let columns = viewModel.columns
         let selectedCardId = viewModel.selectedCard(in: columns)?.id
         ZStack {
             LinearGradient(
-                colors: [Color(white: 0.10), Color(white: 0.06)],
+                colors: [palette.bgTop, palette.bgBottom],
                 startPoint: .top, endPoint: .bottom
             )
             .ignoresSafeArea()
@@ -81,12 +83,14 @@ struct BoardView: View {
                     .transition(.opacity)
             }
         }
-        .preferredColorScheme(.dark)
+        .themedChrome(themeConfig.appTheme)
         .sheet(isPresented: $viewModel.isTagManagerShown) {
             TagManagerView(tagStore: tagStore) { viewModel.isTagManagerShown = false }
+                .themedChrome(themeConfig.appTheme)
         }
         .sheet(isPresented: $viewModel.isInstructionsShown) {
             ConductorInstructionsView(conductor: viewModel.conductor) { viewModel.isInstructionsShown = false }
+                .themedChrome(themeConfig.appTheme)
         }
         .onChange(of: columns.map { $0.cards.map(\.id) }) { _ in
             viewModel.clampSelection()
@@ -97,6 +101,7 @@ struct BoardView: View {
 // MARK: - Header (title + filter chips)
 
 private struct BoardHeaderView: View {
+    @Environment(\.palette) private var palette
     @ObservedObject var viewModel: BoardViewModel
     @ObservedObject var tagStore: TagStore
 
@@ -130,7 +135,7 @@ private struct BoardHeaderView: View {
                             }
                             FilterChip(
                                 title: "Untagged",
-                                color: Color(white: 0.6),
+                                color: palette.muted,
                                 shortcut: "N",
                                 isOn: tagStore.filterUntagged
                             ) {
@@ -166,8 +171,8 @@ private struct BoardHeaderView: View {
                     .font(.system(size: 11))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.white.opacity(0.06)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    .background(Capsule().fill(palette.ink(0.06)))
+                    .overlay(Capsule().strokeBorder(palette.ink(0.12), lineWidth: 1))
                     .foregroundColor(.secondary)
             }
             .buttonStyle(.plain)
@@ -189,6 +194,7 @@ private struct BoardHeaderView: View {
 
 /// Custom because the native segmented picker flattens custom labels to plain text.
 private struct ModeSwitcher: View {
+    @Environment(\.palette) private var palette
     @Binding var mode: BoardViewModel.BoardMode
 
     var body: some View {
@@ -207,12 +213,12 @@ private struct ModeSwitcher: View {
                         }
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(selected ? 0.22 : 0.1)))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(selected ? Color.white.opacity(0.22) : palette.ink(0.1)))
                         .foregroundColor(selected ? .white.opacity(0.9) : .secondary)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.accentColor : Color.clear))
+                    .background(RoundedRectangle(cornerRadius: 7).fill(selected ? palette.accent : Color.clear))
                     .foregroundColor(selected ? .white : .primary.opacity(0.85))
                     .contentShape(Rectangle())
                 }
@@ -221,13 +227,14 @@ private struct ModeSwitcher: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 9).fill(palette.ink(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.ink(0.08), lineWidth: 1))
         .animation(.easeInOut(duration: 0.12), value: mode)
     }
 }
 
 struct FilterChip: View {
+    @Environment(\.palette) private var palette
     let title: String
     let color: Color
     var shortcut: String?
@@ -245,16 +252,16 @@ struct FilterChip: View {
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
                         .foregroundColor(.secondary)
                         .padding(.horizontal, 3)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.ink(0.08)))
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                Capsule().fill(isOn ? color.opacity(0.25) : Color.white.opacity(0.05))
+                Capsule().fill(isOn ? color.opacity(0.25) : palette.ink(0.05))
             )
             .overlay(
-                Capsule().strokeBorder(isOn ? color : Color.white.opacity(0.12), lineWidth: 1)
+                Capsule().strokeBorder(isOn ? color : palette.ink(0.12), lineWidth: 1)
             )
             .foregroundColor(isOn ? .primary : .secondary)
         }
@@ -462,6 +469,7 @@ private struct CollapsedColumnTile: View {
 // MARK: - Footer legend
 
 private struct BoardFooterView: View {
+    @Environment(\.palette) private var palette
     private let keys: [(String, String)] = [
         ("↑↓←→", "move"), ("↵", "open"), ("T", "tags"), ("S", "snooze"),
         ("⌫", "snooze/dismiss"), ("C", "collapse"), ("1–9", "filter"), ("0", "clear"), ("⌘1-3", "mode"), ("M", "manage"), ("?", "help"), ("esc", "close"),
@@ -475,7 +483,7 @@ private struct BoardFooterView: View {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 4).fill(palette.ink(0.08)))
                     Text(label)
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
@@ -489,6 +497,7 @@ private struct BoardFooterView: View {
 // MARK: - Help overlay
 
 private struct BoardHelpOverlay: View {
+    @Environment(\.palette) private var palette
     let onDismiss: () -> Void
 
     private let rows: [(String, String)] = [
@@ -518,7 +527,7 @@ private struct BoardHelpOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            palette.scrim.ignoresSafeArea()
                 .onTapGesture { onDismiss() }
             VStack(alignment: .leading, spacing: 10) {
                 Text("Keyboard")
@@ -539,8 +548,8 @@ private struct BoardHelpOverlay: View {
                     .padding(.top, 6)
             }
             .padding(20)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.1)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(palette.elevated))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.ink(0.1)))
         }
     }
 }

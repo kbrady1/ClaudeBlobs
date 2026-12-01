@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ConductorView: View {
+    @Environment(\.palette) private var palette
+    private var chart: ChartStyle { ChartStyle(palette: palette) }
     @ObservedObject var viewModel: BoardViewModel
     @ObservedObject var conductor: ConductorStore
     @ObservedObject var tagStore: TagStore
@@ -37,7 +39,7 @@ struct ConductorView: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(conductor.showInFlight ? 0.12 : 0.05)))
+                        .background(Capsule().fill(palette.ink(conductor.showInFlight ? 0.12 : 0.05)))
                         .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -63,7 +65,7 @@ struct ConductorView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.seal")
                         .font(.system(size: 28))
-                        .foregroundColor(ChartStyle.green)
+                        .foregroundColor(chart.green)
                     Text("Nothing is waiting on you.")
                         .font(.system(size: 13, weight: .medium))
                     Text(conductor.inFlight.isEmpty
@@ -169,12 +171,12 @@ struct ConductorView: View {
                 Text(key)
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 3)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.ink(0.1)))
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color.white.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            .background(Capsule().fill(palette.ink(0.06)))
+            .overlay(Capsule().strokeBorder(palette.ink(0.12), lineWidth: 1))
             .foregroundColor(.secondary)
         }
         .buttonStyle(.plain)
@@ -186,6 +188,7 @@ struct ConductorView: View {
 // MARK: - Hero (the session to work on now)
 
 private struct ConductorHeroCard: View {
+    @Environment(\.palette) private var palette
     let item: ConductorItem
     let tags: [AgentTag]
     let displayName: String
@@ -221,7 +224,7 @@ private struct ConductorHeroCard: View {
         VStack(alignment: .leading, spacing: 14) {
             titleRow
             sessionSection
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Rectangle().fill(palette.ink(0.08)).frame(height: 1)
             conductorSection
         }
         .padding(.top, 6)
@@ -376,7 +379,7 @@ private struct ConductorHeroCard: View {
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .frame(minHeight: hasQuestions ? 56 : 90, maxHeight: 140)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.3)))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.well(0.3)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.45), lineWidth: 1.5))
                     .disabled(isSending)
                     .onChange(of: draft) { _ in onDraftEdited() }
@@ -432,7 +435,7 @@ private struct ConductorHeroCard: View {
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.14)))
+            .background(RoundedRectangle(cornerRadius: 3).fill(palette.ink(0.14)))
     }
 
     private var sessionText: String {
@@ -459,8 +462,8 @@ private struct ConductorHeroCard: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 11)
-            .background(Capsule().fill(prominent ? accent.opacity(0.45) : Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(prominent ? accent : Color.white.opacity(0.18), lineWidth: prominent ? 1.5 : 1))
+            .background(Capsule().fill(prominent ? accent.opacity(0.45) : palette.ink(0.08)))
+            .overlay(Capsule().strokeBorder(prominent ? accent : palette.ink(0.18), lineWidth: prominent ? 1.5 : 1))
             .foregroundColor(prominent ? .white : .primary.opacity(0.85))
             .shadow(color: prominent ? accent.opacity(0.35) : .clear, radius: 10, y: 3)
         }
@@ -472,6 +475,7 @@ private struct ConductorHeroCard: View {
 // MARK: - AskUserQuestion options
 
 private struct QuestionOptionsView: View {
+    @Environment(\.palette) private var palette
     let index: Int
     let question: AskQuestion
     let chosen: Int?
@@ -507,7 +511,7 @@ private struct QuestionOptionsView: View {
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundColor(isChosen ? .white : .secondary)
                             .frame(width: 20, height: 20)
-                            .background(Circle().fill(isChosen ? accent : Color.white.opacity(0.1)))
+                            .background(Circle().fill(isChosen ? accent : palette.ink(0.1)))
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(option.label)
@@ -529,8 +533,8 @@ private struct QuestionOptionsView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(isChosen ? accent.opacity(0.18) : Color.white.opacity(0.04)))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isChosen ? accent.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(isChosen ? accent.opacity(0.18) : palette.ink(0.04)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isChosen ? accent.opacity(0.8) : palette.ink(0.08), lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -545,6 +549,7 @@ private struct QuestionOptionsView: View {
 // MARK: - Queue cards (horizontal strip)
 
 private struct ConductorQueueCard: View {
+    @Environment(\.palette) private var palette
     let index: Int
     let item: ConductorItem
     let tags: [AgentTag]
@@ -587,24 +592,26 @@ private struct ConductorQueueCard: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(width: 260, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(isFocused ? 0.1 : 0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isFocused ? Color.white.opacity(0.7) : accent.opacity(0.25), lineWidth: isFocused ? 1.5 : 1))
+        .background(RoundedRectangle(cornerRadius: 10).fill(palette.ink(isFocused ? 0.1 : 0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isFocused ? palette.selection : accent.opacity(0.25), lineWidth: isFocused ? 1.5 : 1))
         .opacity(item.isSkipped || item.isInFlight ? 0.55 : 1)
         .contentShape(Rectangle())
     }
 }
 
 private struct ScorePill: View {
+    @Environment(\.palette) private var palette
+    private var chart: ChartStyle { ChartStyle(palette: palette) }
     let item: ConductorItem
     var large: Bool = false
 
     var body: some View {
         let score = item.assessment?.score
         let color: Color = {
-            guard let score else { return ChartStyle.muted }
-            if score >= 75 { return ChartStyle.red }
-            if score >= 50 { return ChartStyle.orange }
-            return ChartStyle.blue
+            guard let score else { return chart.muted }
+            if score >= 75 { return chart.red }
+            if score >= 50 { return chart.orange }
+            return chart.blue
         }()
         Text(score.map(String.init) ?? "–")
             .font(.system(size: large ? 22 : 11, weight: .bold, design: .rounded))
@@ -619,6 +626,7 @@ private struct ScorePill: View {
 // MARK: - Instructions sheet
 
 struct ConductorInstructionsView: View {
+    @Environment(\.palette) private var palette
     @ObservedObject var conductor: ConductorStore
     let onDone: () -> Void
     @State private var text: String = ""
@@ -646,8 +654,8 @@ struct ConductorInstructionsView: View {
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(minHeight: 220)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(palette.well(0.25)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.ink(0.1)))
             HStack {
                 Button("Reset to default") { text = ConductorStore.defaultInstructions }
                     .controlSize(.small)

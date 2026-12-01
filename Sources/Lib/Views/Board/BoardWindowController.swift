@@ -73,7 +73,10 @@ final class BoardWindowController: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 900, height: 500)
-        window.backgroundColor = NSColor(white: 0.07, alpha: 1)
+        // Only shows during a live resize, before SwiftUI paints the themed
+        // gradient; the dynamic system color keeps it from flashing black in
+        // light mode.
+        window.backgroundColor = .windowBackgroundColor
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.delegate = self
         window.setFrameAutosaveName("BlobBoardWindow")
