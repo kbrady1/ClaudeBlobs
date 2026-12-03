@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BoardCardView: View {
+    @Environment(\.palette) private var palette
     let card: BoardCard
     let isSelected: Bool
     let theme: ColorTheme
@@ -39,7 +40,7 @@ struct BoardCardView: View {
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(white: isHovering ? 0.17 : 0.14))
+                    .fill(isHovering ? palette.surfaceHover : palette.surface)
                 RoundedRectangle(cornerRadius: 10)
                     .fill(
                         LinearGradient(
@@ -55,7 +56,7 @@ struct BoardCardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(
-                    isSelected ? Color.white.opacity(0.85) : statusColor.opacity(0.25),
+                    isSelected ? palette.selection : statusColor.opacity(0.25),
                     lineWidth: isSelected ? 1.5 : 1
                 )
         )
@@ -238,7 +239,7 @@ struct BoardCardView: View {
             .font(.system(size: 8, weight: .semibold))
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(Capsule().fill(Color.white.opacity(0.1)))
+            .background(Capsule().fill(palette.ink(0.1)))
             .foregroundColor(.secondary)
     }
 
@@ -279,7 +280,7 @@ struct BoardCardView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.25)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(palette.well(0.25)))
     }
 
     private var latestMessage: String? {
@@ -337,7 +338,7 @@ struct BoardCardView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(.secondary)
                     .padding(4)
-                    .background(Circle().fill(Color.white.opacity(0.08)))
+                    .background(Circle().fill(palette.ink(0.08)))
             }
             .buttonStyle(.plain)
             .help("Edit tags (T)")
@@ -350,7 +351,7 @@ struct BoardCardView: View {
                 .font(.system(size: 8, weight: .bold))
                 .foregroundColor(.secondary)
                 .padding(4)
-                .background(Circle().fill(Color.white.opacity(0.08)))
+                .background(Circle().fill(palette.ink(0.08)))
         }
         .buttonStyle(.plain)
         .help(help)

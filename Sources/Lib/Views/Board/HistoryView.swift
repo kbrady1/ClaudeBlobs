@@ -2,6 +2,8 @@ import SwiftUI
 import Charts
 
 struct HistoryView: View {
+    @Environment(\.palette) private var palette
+    private var chart: ChartStyle { ChartStyle(palette: palette) }
     @ObservedObject var history: SessionHistoryStore
     @ObservedObject var tagStore: TagStore
     let range: HistoryRange
@@ -39,7 +41,7 @@ struct HistoryView: View {
     }
 
     private func color(for group: String) -> Color {
-        tagStore.tag(id: group)?.color ?? ChartStyle.muted
+        tagStore.tag(id: group)?.color ?? chart.muted
     }
 
     private func groupOrder(for stats: HistoryStats) -> [String] {
@@ -53,11 +55,11 @@ struct HistoryView: View {
         let groupOrder = groupOrder(for: stats)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                ChartStyle.tile("Sessions", value: "\(stats.total)", detail: "last \(range.days) days", accent: ChartStyle.blue)
-                ChartStyle.tile("Per active day", value: stats.activeDays == 0 ? "–" : String(format: "%.1f", Double(stats.total) / Double(stats.activeDays)), detail: "\(stats.activeDays) active day\(stats.activeDays == 1 ? "" : "s")")
-                ChartStyle.tile("Running now", value: "\(stats.active)", detail: "still open", accent: ChartStyle.green)
-                ChartStyle.tile("Median length", value: stats.medianDurationMinutes.map { BoardModel.formatElapsed(TimeInterval($0 * 60)) } ?? "–", detail: "ended sessions")
-                ChartStyle.tile("Tagged", value: stats.total == 0 ? "–" : "\(Int((Double(stats.total - (stats.perTag.first { $0.key == HistoryStats.untagged }?.count ?? 0)) / Double(stats.total) * 100).rounded()))%", detail: "have ≥1 tag")
+                chart.tile("Sessions", value: "\(stats.total)", detail: "last \(range.days) days", accent: chart.blue)
+                chart.tile("Per active day", value: stats.activeDays == 0 ? "–" : String(format: "%.1f", Double(stats.total) / Double(stats.activeDays)), detail: "\(stats.activeDays) active day\(stats.activeDays == 1 ? "" : "s")")
+                chart.tile("Running now", value: "\(stats.active)", detail: "still open", accent: chart.green)
+                chart.tile("Median length", value: stats.medianDurationMinutes.map { BoardModel.formatElapsed(TimeInterval($0 * 60)) } ?? "–", detail: "ended sessions")
+                chart.tile("Tagged", value: stats.total == 0 ? "–" : "\(Int((Double(stats.total - (stats.perTag.first { $0.key == HistoryStats.untagged }?.count ?? 0)) / Double(stats.total) * 100).rounded()))%", detail: "have ≥1 tag")
             }
 
             if stats.total == 0 {
@@ -66,7 +68,7 @@ struct HistoryView: View {
                     .foregroundColor(.secondary)
                     .padding(.top, 20)
             } else {
-                ChartStyle.card("Sessions per day", subtitle: "stacked by primary tag") {
+                chart.card("Sessions per day", subtitle: "stacked by primary tag") {
                     Chart(stats.perDay) { bucket in
                         BarMark(
                             x: .value("Day", bucket.day, unit: .day),
@@ -77,28 +79,28 @@ struct HistoryView: View {
                     }
                     .chartForegroundStyleScale(
                         domain: groupOrder.map(label(for:)),
-                        range: groupOrder.map { ChartStyle.vertical(color(for: $0)) }
+                        range: groupOrder.map { chart.vertical(color(for: $0)) }
                     )
                     .chartLegend(position: .top, alignment: .leading, spacing: 8)
                     .chartXAxis {
                         AxisMarks(values: .stride(by: .day, count: range == .week ? 1 : (range == .month ? 5 : 15))) { _ in
-                            AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
+                            AxisGridLine().foregroundStyle(palette.ink(0.06))
                             AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: true)
-                                .foregroundStyle(ChartStyle.muted)
+                                .foregroundStyle(chart.muted)
                         }
                     }
-                    .chartYAxis { ChartStyle.yAxis }
+                    .chartYAxis { chart.yAxis }
                     .frame(height: 220)
                 }
 
                 HStack(alignment: .top, spacing: 12) {
-                    ChartStyle.card("Sessions by tag", subtitle: "a session counts once per tag") {
+                    chart.card("Sessions by tag", subtitle: "a session counts once per tag") {
                         Chart(stats.perTag) { item in
                             BarMark(
                                 x: .value("Sessions", item.count),
                                 y: .value("Tag", label(for: item.key))
                             )
-                            .foregroundStyle(ChartStyle.horizontal(color(for: item.key)))
+                            .foregroundStyle(chart.horizontal(color(for: item.key)))
                             .cornerRadius(3)
                             .annotation(position: .trailing, spacing: 6) {
                                 Text("\(item.count)")
@@ -116,13 +118,13 @@ struct HistoryView: View {
                         .frame(height: max(120, CGFloat(stats.perTag.count) * 26))
                     }
 
-                    ChartStyle.card("Top repositories", subtitle: "by session count") {
+                    chart.card("Top repositories", subtitle: "by session count") {
                         Chart(stats.perRepo) { item in
                             BarMark(
                                 x: .value("Sessions", item.count),
                                 y: .value("Repo", item.key)
                             )
-                            .foregroundStyle(ChartStyle.horizontal(ChartStyle.blue))
+                            .foregroundStyle(chart.horizontal(chart.blue))
                             .cornerRadius(3)
                             .annotation(position: .trailing, spacing: 6) {
                                 Text("\(item.count)")
@@ -141,12 +143,12 @@ struct HistoryView: View {
                     }
                 }
 
-                ChartStyle.card("Sessions", subtitle: "newest first") {
+                chart.card("Sessions", subtitle: "newest first") {
                     VStack(spacing: 0) {
                         ForEach(Array(records.reversed().prefix(50))) { record in
                             HStack(spacing: 10) {
                                 Circle()
-                                    .fill(record.isActive ? ChartStyle.green : ChartStyle.muted.opacity(0.5))
+                                    .fill(record.isActive ? chart.green : chart.muted.opacity(0.5))
                                     .frame(width: 6, height: 6)
                                 Text(record.name)
                                     .font(.system(size: 11, weight: .medium))

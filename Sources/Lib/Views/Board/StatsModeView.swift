@@ -1,22 +1,26 @@
 import SwiftUI
 import Charts
 
-enum ChartStyle {
-    static let muted = Color(red: 0x89 / 255, green: 0x87 / 255, blue: 0x81 / 255)
-    static let blue = Color(red: 0x39 / 255, green: 0x87 / 255, blue: 0xE5 / 255)
-    static let green = Color(red: 0x19 / 255, green: 0x9E / 255, blue: 0x70 / 255)
-    static let orange = Color(red: 0xD9 / 255, green: 0x59 / 255, blue: 0x26 / 255)
-    static let red = Color(red: 0xE6 / 255, green: 0x67 / 255, blue: 0x67 / 255)
+/// Chart colors and card chrome for the Stats, History, and Conductor views,
+/// resolved from the active theme's palette.
+struct ChartStyle {
+    let palette: Palette
 
-    static func vertical(_ color: Color) -> LinearGradient {
+    var muted: Color { palette.muted }
+    var blue: Color { palette.blue }
+    var green: Color { palette.green }
+    var orange: Color { palette.orange }
+    var red: Color { palette.red }
+
+    func vertical(_ color: Color) -> LinearGradient {
         LinearGradient(colors: [color, color.opacity(0.35)], startPoint: .top, endPoint: .bottom)
     }
 
-    static func horizontal(_ color: Color) -> LinearGradient {
+    func horizontal(_ color: Color) -> LinearGradient {
         LinearGradient(colors: [color.opacity(0.35), color], startPoint: .leading, endPoint: .trailing)
     }
 
-    static func card<Content: View>(_ title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
+    func card<Content: View>(_ title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title).font(.system(size: 12, weight: .semibold))
@@ -26,10 +30,10 @@ enum ChartStyle {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(palette.ink(0.05)))
     }
 
-    static func tile(_ title: String, value: String, detail: String, accent: Color? = nil) -> some View {
+    func tile(_ title: String, value: String, detail: String, accent: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title.uppercased())
                 .font(.system(size: 9, weight: .semibold))
@@ -45,7 +49,7 @@ enum ChartStyle {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05))
+                RoundedRectangle(cornerRadius: 10).fill(palette.ink(0.05))
                 if let accent {
                     RoundedRectangle(cornerRadius: 10).fill(
                         LinearGradient(colors: [accent.opacity(0.18), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -55,15 +59,16 @@ enum ChartStyle {
         )
     }
 
-    static var yAxis: some AxisContent {
+    var yAxis: some AxisContent {
         AxisMarks(position: .leading) { _ in
-            AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
+            AxisGridLine().foregroundStyle(palette.ink(0.06))
             AxisValueLabel().foregroundStyle(muted)
         }
     }
 }
 
 struct StatsModeView: View {
+    @Environment(\.palette) private var palette
     @ObservedObject var viewModel: BoardViewModel
     @ObservedObject var tagStore: TagStore
 
@@ -122,11 +127,13 @@ struct StatsModeView: View {
             .font(.system(size: 9, weight: .semibold, design: .monospaced))
             .foregroundColor(.secondary)
             .padding(.horizontal, 4)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 3).fill(palette.ink(0.08)))
     }
 }
 
 struct StatsSectionView: View {
+    @Environment(\.palette) private var palette
+    private var chart: ChartStyle { ChartStyle(palette: palette) }
     @ObservedObject var history: SessionHistoryStore
     @ObservedObject var tagStore: TagStore
     let windowHours: Int
@@ -140,7 +147,7 @@ struct StatsSectionView: View {
     }
 
     private func color(for key: String) -> Color {
-        tagStore.tag(id: key)?.color ?? ChartStyle.muted
+        tagStore.tag(id: key)?.color ?? chart.muted
     }
 
     var body: some View {
@@ -155,62 +162,62 @@ struct StatsSectionView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    ChartStyle.tile("Sessions", value: "\(stats.sessions)", detail: "last \(windowHours <= 24 ? "24 hours" : "7 days")", accent: ChartStyle.blue)
-                    ChartStyle.tile("Peak concurrent", value: "\(stats.maxConcurrent)", detail: String(format: "avg %.1f running", stats.meanConcurrent), accent: ChartStyle.green)
-                    ChartStyle.tile("Idle wait", value: stats.idleWait.map { BoardModel.formatElapsed($0.median) } ?? "–", detail: stats.idleWait.map { "median · p75 \(BoardModel.formatElapsed($0.p75)) · \($0.count) episodes" } ?? "no episodes", accent: ChartStyle.orange)
-                    ChartStyle.tile("Attention wait", value: stats.attentionWait.map { BoardModel.formatElapsed($0.median) } ?? "–", detail: stats.attentionWait.map { "median · p75 \(BoardModel.formatElapsed($0.p75)) · \($0.count) episodes" } ?? "no episodes", accent: ChartStyle.red)
-                    ChartStyle.tile("Tagged", value: stats.sessions == 0 ? "–" : "\(Int((Double(tagged) / Double(stats.sessions) * 100).rounded()))%", detail: "\(tagged) of \(stats.sessions) sessions")
+                    chart.tile("Sessions", value: "\(stats.sessions)", detail: "last \(windowHours <= 24 ? "24 hours" : "7 days")", accent: chart.blue)
+                    chart.tile("Peak concurrent", value: "\(stats.maxConcurrent)", detail: String(format: "avg %.1f running", stats.meanConcurrent), accent: chart.green)
+                    chart.tile("Idle wait", value: stats.idleWait.map { BoardModel.formatElapsed($0.median) } ?? "–", detail: stats.idleWait.map { "median · p75 \(BoardModel.formatElapsed($0.p75)) · \($0.count) episodes" } ?? "no episodes", accent: chart.orange)
+                    chart.tile("Attention wait", value: stats.attentionWait.map { BoardModel.formatElapsed($0.median) } ?? "–", detail: stats.attentionWait.map { "median · p75 \(BoardModel.formatElapsed($0.p75)) · \($0.count) episodes" } ?? "no episodes", accent: chart.red)
+                    chart.tile("Tagged", value: stats.sessions == 0 ? "–" : "\(Int((Double(tagged) / Double(stats.sessions) * 100).rounded()))%", detail: "\(tagged) of \(stats.sessions) sessions")
                 }
 
                 HStack(alignment: .top, spacing: 12) {
-                    ChartStyle.card("Concurrent sessions", subtitle: windowHours <= 24 ? "sampled every 15 min" : "sampled hourly") {
+                    chart.card("Concurrent sessions", subtitle: windowHours <= 24 ? "sampled every 15 min" : "sampled hourly") {
                         Chart(concurrency) { sample in
                             AreaMark(x: .value("Time", sample.time), y: .value("Running", sample.value))
                                 .interpolationMethod(.stepEnd)
-                                .foregroundStyle(ChartStyle.vertical(ChartStyle.green).opacity(0.6))
+                                .foregroundStyle(chart.vertical(chart.green).opacity(0.6))
                             LineMark(x: .value("Time", sample.time), y: .value("Running", sample.value))
                                 .interpolationMethod(.stepEnd)
                                 .lineStyle(StrokeStyle(lineWidth: 2))
-                                .foregroundStyle(ChartStyle.green)
+                                .foregroundStyle(chart.green)
                         }
                         .chartXAxis {
                             AxisMarks(values: .stride(by: windowHours <= 24 ? .hour : .day, count: windowHours <= 24 ? 4 : 1)) { _ in
-                                AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
+                                AxisGridLine().foregroundStyle(palette.ink(0.06))
                                 AxisValueLabel(format: windowHours <= 24 ? .dateTime.hour() : .dateTime.weekday(.abbreviated))
-                                    .foregroundStyle(ChartStyle.muted)
+                                    .foregroundStyle(chart.muted)
                             }
                         }
-                        .chartYAxis { ChartStyle.yAxis }
+                        .chartYAxis { chart.yAxis }
                         .chartYScale(domain: 0...max(1, (concurrency.map(\.value).max() ?? 1) + 1))
                         .frame(height: 180)
                     }
 
-                    ChartStyle.card("Sessions started", subtitle: windowHours <= 24 ? "per hour" : "per 6 hours") {
+                    chart.card("Sessions started", subtitle: windowHours <= 24 ? "per hour" : "per 6 hours") {
                         Chart(starts) { sample in
                             BarMark(x: .value("Time", sample.time, unit: windowHours <= 24 ? .hour : .hour), y: .value("Started", sample.value), width: .ratio(0.7))
-                                .foregroundStyle(ChartStyle.vertical(ChartStyle.blue))
+                                .foregroundStyle(chart.vertical(chart.blue))
                                 .cornerRadius(3)
                         }
                         .chartXAxis {
                             AxisMarks(values: .stride(by: windowHours <= 24 ? .hour : .day, count: windowHours <= 24 ? 4 : 1)) { _ in
-                                AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
+                                AxisGridLine().foregroundStyle(palette.ink(0.06))
                                 AxisValueLabel(format: windowHours <= 24 ? .dateTime.hour() : .dateTime.weekday(.abbreviated))
-                                    .foregroundStyle(ChartStyle.muted)
+                                    .foregroundStyle(chart.muted)
                             }
                         }
-                        .chartYAxis { ChartStyle.yAxis }
+                        .chartYAxis { chart.yAxis }
                         .frame(height: 180)
                     }
                 }
 
                 HStack(alignment: .top, spacing: 12) {
-                    ChartStyle.card("Sessions by tag", subtitle: "a session counts once per tag") {
+                    chart.card("Sessions by tag", subtitle: "a session counts once per tag") {
                         if stats.byTag.isEmpty {
                             Text("No sessions in this window").font(.system(size: 11)).foregroundColor(.secondary)
                         } else {
                             Chart(stats.byTag, id: \.key) { entry in
                                 BarMark(x: .value("Sessions", entry.count), y: .value("Tag", label(for: entry.key)))
-                                    .foregroundStyle(ChartStyle.horizontal(color(for: entry.key)))
+                                    .foregroundStyle(chart.horizontal(color(for: entry.key)))
                                     .cornerRadius(3)
                                     .annotation(position: .trailing, spacing: 6) {
                                         Text("\(entry.count)")
@@ -229,14 +236,14 @@ struct StatsSectionView: View {
                         }
                     }
 
-                    ChartStyle.card("Wait times", subtitle: "Idle vs Needs Attention · episodes started in the window") {
+                    chart.card("Wait times", subtitle: "Idle vs Needs Attention · episodes started in the window") {
                         let rows = waitRows(stats)
                         if rows.isEmpty {
                             Text("No Idle / Needs Attention episodes yet").font(.system(size: 11)).foregroundColor(.secondary)
                         } else {
                             Chart(rows) { row in
                                 BarMark(x: .value("Minutes", row.minutes), y: .value("Stat", row.stat))
-                                    .foregroundStyle(ChartStyle.horizontal(row.color))
+                                    .foregroundStyle(chart.horizontal(row.color))
                                     .position(by: .value("Column", row.column))
                                     .cornerRadius(3)
                                     .annotation(position: .trailing, spacing: 6) {
@@ -245,7 +252,7 @@ struct StatsSectionView: View {
                                             .foregroundColor(.secondary)
                                     }
                             }
-                            .chartForegroundStyleScale(["Idle": ChartStyle.orange, "Needs Attention": ChartStyle.red])
+                            .chartForegroundStyleScale(["Idle": chart.orange, "Needs Attention": chart.red])
                             .chartLegend(position: .top, alignment: .leading)
                             .chartXAxis(.hidden)
                             .chartYAxis {
@@ -272,7 +279,7 @@ struct StatsSectionView: View {
 
     private func waitRows(_ stats: BoardStats) -> [WaitRow] {
         var rows: [WaitRow] = []
-        for (name, spread, color) in [("Idle", stats.idleWait, ChartStyle.orange), ("Needs Attention", stats.attentionWait, ChartStyle.red)] {
+        for (name, spread, color) in [("Idle", stats.idleWait, chart.orange), ("Needs Attention", stats.attentionWait, chart.red)] {
             guard let spread else { continue }
             rows.append(WaitRow(column: name, stat: "Median", minutes: spread.median / 60, color: color))
             rows.append(WaitRow(column: name, stat: "p75", minutes: spread.p75 / 60, color: color))

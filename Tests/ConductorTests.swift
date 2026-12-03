@@ -205,20 +205,23 @@ struct ConductorStoreTests {
 
     @Test func unsettledSessionsWaitBeforeAdmission() async throws {
         var calls = 0
-        let store = ConductorStore(fileURL: tmpURL(), settleSeconds: 15) { _ in
+        // The settle window is far longer than the test runs: ConductorStore
+        // also schedules a real-clock retry for when "fresh" settles, and with
+        // a short window a slow CI runner hits it before the first assertion.
+        let store = ConductorStore(fileURL: tmpURL(), settleSeconds: 600) { _ in
             calls += 1
             return #"{"score": 50, "reason": "r", "action": {"kind": "open"}}"#
         }
         let now = Date()
         let fresh = card("fresh", status: .permission, enteredAt: now.addingTimeInterval(-3))
-        let settled = card("settled", status: .permission, enteredAt: now.addingTimeInterval(-60))
+        let settled = card("settled", status: .permission, enteredAt: now.addingTimeInterval(-900))
         await MainActor.run { store.refresh(cards: [fresh, settled], tagsFor: { _ in [] }, now: now) }
         try await waitUntil { store.assessments["settled"] != nil }
         await MainActor.run {
             #expect(store.queue.map(\.id) == [settled.id])
             #expect(calls == 1)
             // Once it has sat long enough it is admitted and scored.
-            store.refresh(cards: [fresh, settled], tagsFor: { _ in [] }, now: now.addingTimeInterval(20))
+            store.refresh(cards: [fresh, settled], tagsFor: { _ in [] }, now: now.addingTimeInterval(600))
         }
         try await waitUntil { store.assessments["fresh"] != nil }
         await MainActor.run {

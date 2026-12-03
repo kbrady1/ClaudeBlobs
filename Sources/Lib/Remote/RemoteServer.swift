@@ -316,7 +316,7 @@ final class RemoteServer: ObservableObject {
                 return bitmap.representation(using: .png, properties: [:])
             }
             // Resolve the status color from the current theme, matching macOS sprite logic
-            let theme = ColorTheme(rawValue: UserDefaults.standard.string(forKey: "selectedTheme") ?? "") ?? .trafficLight
+            let theme = ThemeConfig.storedBlobTheme()
             let effectiveStatus: AgentStatus
             if agent.status == .waiting && agent.isDone {
                 // Done agents use the starting color (green), matching AgentSpriteView.backgroundColor
