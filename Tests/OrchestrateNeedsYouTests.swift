@@ -2,6 +2,9 @@ import Testing
 import Foundation
 @testable import ClaudeBlobsLib
 
+/// Main actor: `AgentStore` applies orchestrate snapshots on the main run loop,
+/// so tests that call `reload()` must run there too or they race the sink.
+@MainActor
 @Suite("Orchestrate Needs you")
 struct OrchestrateNeedsYouTests {
     // MARK: - Fixtures
