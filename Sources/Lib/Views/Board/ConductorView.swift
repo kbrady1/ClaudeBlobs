@@ -237,6 +237,7 @@ private struct ConductorHeroCard: View {
                 isDone: agent.isDone, staleness: agent.staleness,
                 isPlanApproval: agent.isPlanApproval, isAskingQuestion: agent.isAskingQuestion,
                 isBashPermission: agent.isBashPermission, isFilePermission: agent.isFilePermission,
+                isOrchestrated: item.card.orchestrateUnit?.isLinked ?? false,
                 isInterrupted: agent.isInterrupted, isToolFailure: agent.isToolFailure, isAPIError: agent.isAPIError,
                 useGlassBlob: true, animated: false
             )

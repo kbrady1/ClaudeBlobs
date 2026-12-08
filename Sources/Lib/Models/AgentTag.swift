@@ -21,6 +21,9 @@ struct AgentTag: Codable, Identifiable, Equatable, Hashable {
         return slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
+    /// Preset tag the HUD exempts from automatic hiding.
+    static let orchestratorId = "orchestrator"
+
     static let presets: [AgentTag] = [
         AgentTag(
             id: "core-task",
@@ -53,7 +56,7 @@ struct AgentTag: Codable, Identifiable, Equatable, Hashable {
             colorHex: "#E66767"
         ),
         AgentTag(
-            id: "orchestrator",
+            id: orchestratorId,
             name: "Orchestrator",
             description: "A session that coordinates other agents instead of doing the work itself. Infer when the prompt asks to spawn, delegate to, watch, or manage other agents, workspaces, workflows, or a queue.",
             colorHex: "#D55181"

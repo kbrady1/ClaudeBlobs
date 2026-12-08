@@ -105,6 +105,54 @@ struct ConductorStoreTests {
         #expect(prompt.contains("a pull request waiting on CI"))
     }
 
+    private func reviewCard(_ id: String, message: String, firstPrompt: String = "/review-pr https://github.com/o/r/pull/1", waitReason: String = "done") -> BoardCard {
+        let agent = Agent.fixture(
+            sessionId: id, pid: 1, status: .waiting, lastMessage: message, waitReason: waitReason,
+            rawLastMessage: message, firstPrompt: firstPrompt
+        )
+        let column = BoardModel.column(for: agent, effectiveStatus: .waiting, isSnoozed: false, isClockBearing: false)
+        return BoardCard(agent: agent, column: column, effectiveStatus: .waiting, enteredAt: Date(), children: [], isClockBearing: false, snoozeUntil: nil)
+    }
+
+    @Test func approvedReviewReportIsRecognized() {
+        #expect(ConductorStore.reportsReviewedPullRequestApproved(reviewCard("a", message: "PR #11888 approved by @jake.")))
+        #expect(ConductorStore.reportsReviewedPullRequestApproved(reviewCard(
+            "b", message: "PR #11888 is fully approved and every check is green — ready to merge.",
+            firstPrompt: "/start-code-review https://github.com/o/r/pull/1"
+        )))
+        // The developer's own pull request: merging may be theirs to do.
+        #expect(!ConductorStore.reportsReviewedPullRequestApproved(reviewCard(
+            "c", message: "PR #11888 approved by @jake.", firstPrompt: "/finish-task"
+        )))
+        // A question for the developer wins.
+        #expect(!ConductorStore.reportsReviewedPullRequestApproved(reviewCard(
+            "d", message: "PR #11888 approved by @jake. Stop watching?", waitReason: "question"
+        )))
+        #expect(!ConductorStore.reportsReviewedPullRequestApproved(reviewCard(
+            "e", message: "Re-reviewed new commits on PR #11888 — no new issues."
+        )))
+    }
+
+    @Test func approvedReviewIsHiddenWithoutAModelCall() async throws {
+        let lock = NSLock()
+        var recorded: [String] = []
+        var calls: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
+        let store = ConductorStore(fileURL: tmpURL(), settleSeconds: 0) { prompt in
+            lock.lock(); recorded.append(prompt); lock.unlock()
+            return #"{"score": 90, "inFlight": false, "reason": "r", "action": {"kind": "open"}}"#
+        }
+        let approved = reviewCard("approved", message: "PR #11888 approved by @jake.")
+        let needsMe = card("needs-me", status: .waiting, waitReason: "done", message: "Which name do you prefer?")
+        await MainActor.run { store.refresh(cards: [approved, needsMe], tagsFor: { _ in [] }) }
+        try await waitUntil { store.assessments.count == 1 }
+        await MainActor.run {
+            #expect(store.queue.map(\.agent.sessionId) == ["needs-me"])
+            #expect(store.inFlightSessionIds == [approved.id])
+        }
+        #expect(calls.count == 1)
+        #expect(!calls.contains { $0.contains("approved by @jake") })
+    }
+
     @Test func inFlightSessionsLeaveTheQueueUnlessShown() async throws {
         let store = ConductorStore(fileURL: tmpURL(), settleSeconds: 0) { prompt in
             let running = prompt.contains("Pushed the PR")
@@ -564,6 +612,19 @@ struct ConductorExternalWaitTests {
     @Test func aPermissionRequestIsNeverHidden() {
         let asking = card(status: .permission, waitReason: nil, monitorActive: true, column: .needsAttention)
         #expect(!ConductorStore.canBeInFlight(asking))
+    }
+
+    /// An orchestrator's last message predates its "Needs you" cards, so the
+    /// model can read it as a quiet status report. The cards still win.
+    @Test func anOrchestratorWithNeedsYouCardsIsNeverHidden() {
+        let needsYou = card(monitorActive: true).agent
+            .applyingOrchestrateNeedsYou([OrchestrateNeedsYouCard(id: "act-1", unit: "ENG-1", headline: "ENG-1: pick one")])
+        let withCards = BoardCard(
+            agent: needsYou, column: .needsAttention, effectiveStatus: .waiting, enteredAt: Date(),
+            children: [], isClockBearing: true, snoozeUntil: nil
+        )
+        #expect(!ConductorStore.canBeInFlight(withCards))
+        #expect(ConductorStore.externalWaitLines(withCards).joined().contains("ENG-1: pick one"))
     }
 
     // MARK: - Prompt facts

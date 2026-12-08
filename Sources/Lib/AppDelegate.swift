@@ -63,7 +63,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // of the system appearance. Set before any window/view is created.
         NSApp.appearance = NSAppearance(named: .darkAqua)
 
-        store = AgentStore()
+        store = AgentStore(snoozeFileURL: AgentStore.defaultSnoozeFileURL)
         expansionState = HUDExpansionState()
         ntfyConfig = NtfyConfig()
         themeConfig = ThemeConfig()
@@ -90,6 +90,26 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         conductorStore.$inFlightSessionIds
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.store.conductorInFlightIds = $0 }
+            .store(in: &cancellables)
+        // Mirror orchestrator tags so the HUD never auto-hides an orchestrator.
+        tagStore.$assignments
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] assignments in
+                self?.store.orchestratorTaggedSessionIds = Set(
+                    assignments.filter { $0.value.contains { $0.tagId == AgentTag.orchestratorId } }.keys
+                )
+                self?.store.sessionTagIds = assignments.mapValues { Set($0.map(\.tagId)) }
+            }
+            .store(in: &cancellables)
+        // Mirror the HUD tag filter. A filter change can shrink the agent list,
+        // so the keyboard selection returns to the first card.
+        tagStore.$hudFilter
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] filter in
+                self?.store.hudTagFilter = filter
+                self?.expansionState.selectedIndex = 0
+            }
             .store(in: &cancellables)
         boardController = BoardWindowController(
             viewModel: BoardViewModel(
@@ -556,6 +576,31 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Applies the HUD duration picker's choice: unlink from the
+    /// orchestrator or snooze, depending on why the picker opened.
+    private func applyDurationPicker(to agent: Agent, _ duration: SnoozeDuration) {
+        if expansionState.snoozeIsUnlink {
+            store.stopOrchestrating(agent, for: duration)
+        } else {
+            store.snooze(agent, for: duration)
+        }
+        expansionState.clearSnooze()
+    }
+
+    /// Applies one row of the HUD tag filter popover. Rows are the tags in
+    /// order, then "Untagged", then "Show all". See `TagFilterPopover`.
+    private func applyTagFilterRow(_ row: Int) {
+        let tags = tagStore.tags
+        expansionState.tagFilterIndex = row
+        if row < tags.count {
+            tagStore.toggleHUDFilter(tagId: tags[row].id)
+        } else if row == tags.count {
+            tagStore.toggleHUDUntaggedFilter()
+        } else {
+            tagStore.clearHUDFilter()
+        }
+    }
+
     /// Closes the agent picker. `restoreFocus` should be false when the caller
     /// is about to deep-link to a specific agent right after — otherwise
     /// restoring the app that was frontmost before the picker opened races
@@ -574,7 +619,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
 
-        let contentView = HUDContentView(store: store, expansionState: expansionState, ntfyScheduler: ntfyScheduler, themeConfig: themeConfig) { agent in
+        let contentView = HUDContentView(store: store, expansionState: expansionState, ntfyScheduler: ntfyScheduler, themeConfig: themeConfig, tagStore: tagStore) { agent in
             DebugLog.shared.log("Agent clicked: \(agent.sessionId)")
             DeepLinker.open(agent)
         }
@@ -716,18 +761,55 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Enter — confirm the highlighted option
             if event.keyCode == 36 {
                 let duration = SnoozeDuration.allCases[expansionState.snoozeIndex]
-                DispatchQueue.main.async {
-                    self.store.snooze(liveAgent, for: duration)
-                    self.expansionState.clearSnooze()
-                }
+                DispatchQueue.main.async { self.applyDurationPicker(to: liveAgent, duration) }
                 return true
             }
             if let chars = event.characters, let digit = chars.first, digit.isNumber,
                let num = Int(String(digit)), num >= 1, num <= optionCount {
                 let duration = SnoozeDuration.allCases[num - 1]
+                DispatchQueue.main.async { self.applyDurationPicker(to: liveAgent, duration) }
+                return true
+            }
+            // Consume all other keys while popover is open
+            return true
+        }
+
+        // When the tag filter popover is showing, handle arrows, Enter/Space,
+        // 1-9, N, 0, T, and Escape. The popover stays open after each toggle.
+        if expansionState.isShowingTagFilter {
+            if event.keyCode == 53 || event.keyCode == 17 { // Escape, T
+                DispatchQueue.main.async { self.expansionState.clearTagFilter() }
+                return true
+            }
+            let tags = tagStore.tags
+            let rowCount = TagFilterPopover.rowCount(tagCount: tags.count)
+            if event.keyCode == 126 { // Up
                 DispatchQueue.main.async {
-                    self.store.snooze(liveAgent, for: duration)
-                    self.expansionState.clearSnooze()
+                    self.expansionState.tagFilterIndex = max(0, self.expansionState.tagFilterIndex - 1)
+                }
+                return true
+            }
+            if event.keyCode == 125 { // Down
+                DispatchQueue.main.async {
+                    self.expansionState.tagFilterIndex = min(rowCount - 1, self.expansionState.tagFilterIndex + 1)
+                }
+                return true
+            }
+            if event.keyCode == 36 || event.keyCode == 49 { // Enter, Space
+                let row = expansionState.tagFilterIndex
+                DispatchQueue.main.async { self.applyTagFilterRow(row) }
+                return true
+            }
+            if event.keyCode == 45 { // N
+                DispatchQueue.main.async { self.applyTagFilterRow(tags.count) }
+                return true
+            }
+            if let chars = event.characters, let digit = chars.first, digit.isNumber,
+               let num = Int(String(digit)) {
+                if num == 0 {
+                    DispatchQueue.main.async { self.applyTagFilterRow(tags.count + 1) }
+                } else if num <= min(tags.count, 9) {
+                    DispatchQueue.main.async { self.applyTagFilterRow(num - 1) }
                 }
                 return true
             }
@@ -851,6 +933,12 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 }
             }
+            return true
+        }
+
+        // T — open the tag filter popover
+        if event.keyCode == 17 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            DispatchQueue.main.async { self.expansionState.showTagFilter() }
             return true
         }
 

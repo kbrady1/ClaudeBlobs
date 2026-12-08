@@ -10,6 +10,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/hook-ensure-status.sh"
 debug_log_input "SessionStart"
 
+# Compaction fires SessionStart with source "compact" in the same process.
+# Keep the existing status file so the compacting state, last message, and
+# pre-compaction state survive for hook-post-compact.sh.
+if [ "$(echo "$INPUT" | jq -r '.source // empty')" = "compact" ] && [ -f "$STATUS_FILE" ]; then
+  debug_log_result
+  exit 0
+fi
+
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 AGENT_TYPE=$(echo "$INPUT" | jq -r '.agent_type // empty')
 PID=$PPID

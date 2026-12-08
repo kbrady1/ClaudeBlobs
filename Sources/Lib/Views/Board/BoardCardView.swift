@@ -95,7 +95,7 @@ struct BoardCardView: View {
                 isGithubTool: agent.isGithubTool,
                 isScheduledWakeup: agent.isScheduledWakeup,
                 isMonitorActive: agent.isMonitorActive,
-                isOrchestrated: card.column == .orchestrated,
+                isOrchestrated: card.column == .orchestrated || (card.orchestrateUnit?.isLinked ?? false),
                 isInterrupted: agent.isInterrupted,
                 isToolFailure: agent.isToolFailure,
                 isAPIError: agent.isAPIError,
@@ -109,11 +109,13 @@ struct BoardCardView: View {
                     // A worker the silence clock surfaced sits in a normal
                     // column but an orchestrator still drives it, so the card
                     // keeps the marker.
-                    if card.column == .orchestrated || card.isOrchestrateWorker {
+                    if card.column == .orchestrated || card.isOrchestrateWorker || (card.orchestrateUnit?.isLinked ?? false) {
                         Image(systemName: BoardColumn.orchestratedSymbol)
                             .font(.system(size: 10, weight: .bold))
                             .foregroundColor(BoardColumn.orchestrated.color(theme: theme))
-                            .help("Driven by an /orchestrate run")
+                            .help(card.orchestrateUnit?.paused == true
+                                ? "Paused by its /orchestrate run: waiting on you"
+                                : "Driven by an /orchestrate run")
                     }
                     Text(displayName)
                         .font(.system(size: 13, weight: .semibold))
