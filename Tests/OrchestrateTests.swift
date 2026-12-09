@@ -87,9 +87,20 @@ struct OrchestrateTests {
         #expect(isOrchestrated(worker(ageSeconds: 45 * 60)))
     }
 
-    @Test func silenceThresholdDefaultsToAnHour() {
+    @Test func silenceThresholdDefaultsToUnlimited() {
         UserDefaults.standard.removeObject(forKey: "orchestrateSilenceMinutes")
-        #expect(Agent.orchestrateSilenceThreshold == 60 * 60)
+        #expect(Agent.orchestrateSilenceThreshold == .infinity)
+    }
+
+    /// With the default threshold, a worker silent for days stays hidden.
+    @Test func defaultThresholdNeverSurfacesASilentWorker() {
+        let quiet = worker(ageSeconds: 7 * 24 * 60 * 60)
+        #expect(BoardModel.isOrchestrated(
+            quiet,
+            orchestratedIds: [quiet.id],
+            optedOutIds: [],
+            silenceThreshold: .infinity
+        ))
     }
 
     /// The card reads `isOrchestrateWorker` to keep the orchestrated marker on
@@ -102,6 +113,7 @@ struct OrchestrateTests {
             snoozedIds: [], snoozedAt: [:], snoozeUntil: [:],
             cronSessionIds: [], dismissedClockIds: [],
             orchestratedIds: [quiet.id],
+            orchestrateSilenceThreshold: 60 * 60,
             passesFilter: { _ in true }
         )
         let card = columns.flatMap(\.cards).first { $0.agent.id == quiet.id }

@@ -123,6 +123,7 @@ enum BoardModel {
     /// Nothing the worker says in its own output is read here. The orchestrator
     /// answers the worker, so a worker that claims to be blocked stays hidden;
     /// only silence past `silenceThreshold` hands it back to the developer.
+    /// The default threshold is infinite, so silence alone never does.
     static func isOrchestrated(
         _ agent: Agent,
         orchestratedIds: Set<String>,
@@ -162,6 +163,7 @@ enum BoardModel {
         orchestrateOptedOutIds: Set<String> = [],
         orchestrateUnits: [String: OrchestrateUnit] = [:],
         now: Date = Date(),
+        orchestrateSilenceThreshold: TimeInterval = Agent.orchestrateSilenceThreshold,
         passesFilter: (Agent) -> Bool
     ) -> [BoardColumnData] {
         var cards: [BoardColumn: [BoardCard]] = [:]
@@ -179,7 +181,8 @@ enum BoardModel {
                 optedOutIds: orchestrateOptedOutIds,
                 unit: unit,
                 effectiveStatus: effective,
-                now: now
+                now: now,
+                silenceThreshold: orchestrateSilenceThreshold
             )
             let column = column(
                 for: agent,

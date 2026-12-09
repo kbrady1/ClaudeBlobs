@@ -2,10 +2,12 @@ import Foundation
 
 extension Agent {
     /// How long a worker may go without writing its status file before the
-    /// board surfaces it as stalled. Configurable via UserDefaults.
+    /// board surfaces it as stalled. Set `orchestrateSilenceMinutes` in
+    /// UserDefaults to a positive number of minutes to enable the timeout.
+    /// The default is no timeout: silence never surfaces a worker.
     static var orchestrateSilenceThreshold: TimeInterval {
         let minutes = UserDefaults.standard.integer(forKey: "orchestrateSilenceMinutes")
-        return TimeInterval(minutes > 0 ? minutes : 60) * 60
+        return minutes > 0 ? TimeInterval(minutes) * 60 : .infinity
     }
 
     /// Seconds since this session last wrote its status file.
