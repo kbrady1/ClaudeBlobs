@@ -360,7 +360,7 @@ struct ExpandedView: View {
         case .color(let color):
             return ExpandedView.shadedBorderColor(from: color)
         case .material, .glass, .glassClear:
-            return Color.white.opacity(0.15)
+            return Color.primary.opacity(0.15)
         }
     }
 
@@ -585,7 +585,7 @@ struct ExpandedView: View {
         .padding(4)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.white.opacity(isSelected ? 0.6 : 0), lineWidth: 1.5)
+                .strokeBorder(Color.primary.opacity(isSelected ? 0.6 : 0), lineWidth: 1.5)
         )
         .animation(.easeInOut(duration: 0.15), value: isSelected)
     }

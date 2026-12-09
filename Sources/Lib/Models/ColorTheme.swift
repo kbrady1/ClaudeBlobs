@@ -8,6 +8,28 @@ enum ColorTheme: String, CaseIterable {
     case forestFloor
     case candyApple
     case firecracker
+    // Blob palettes taken from the editor themes in AppTheme.
+    case oneDark
+    case dracula
+    case solarized
+    case gruvbox
+    case catppuccin
+    case nord
+    case tokyoNight
+    case rosePine
+    case everforest
+    case github
+
+    /// Kent's original standalone palettes, offered as blob-color overrides.
+    /// The editor-theme palettes are reached through "Match theme" instead.
+    static let standalone: [ColorTheme] = [
+        .trafficLight, .oceanDepths, .sunsetBoulevard, .neonNights, .forestFloor, .candyApple, .firecracker,
+    ]
+
+    /// The editor theme this palette was taken from, if any.
+    var sourceAppTheme: AppTheme? {
+        AppTheme.allCases.first { $0 != .classic && $0.blobTheme == self }
+    }
 
     var displayName: String {
         switch self {
@@ -18,10 +40,23 @@ enum ColorTheme: String, CaseIterable {
         case .forestFloor:     return "Forest Floor"
         case .candyApple:      return "Candy Apple"
         case .firecracker:     return "Firecracker"
+        default:               return sourceAppTheme?.displayName ?? rawValue
         }
     }
 
     func color(for status: AgentStatus) -> Color {
+        if let source = sourceAppTheme {
+            // The dark variant's accents are the saturated ones, which read on
+            // both light and dark cards and keep the blob faces legible.
+            let p = source.dark
+            switch status {
+            case .starting:             return p.green
+            case .working, .delegating: return p.blue
+            case .waiting:              return p.orange
+            case .permission:           return p.red
+            case .compacting:           return p.purple
+            }
+        }
         switch self {
         case .trafficLight:
             switch status {
@@ -79,6 +114,8 @@ enum ColorTheme: String, CaseIterable {
             case .permission: return Color(red: 0.725, green: 0.110, blue: 0.110)
             case .compacting:  return Color(red: 0.851, green: 0.275, blue: 0.937)
             }
+        default:
+            return ColorTheme.trafficLight.color(for: status)
         }
     }
 }

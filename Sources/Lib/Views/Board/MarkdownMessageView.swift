@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MarkdownMessageView: View {
+    @Environment(\.palette) private var palette
     let text: String
     var fontSize: CGFloat = 14
 
@@ -45,7 +46,7 @@ struct MarkdownMessageView: View {
         case .quote(let line):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.white.opacity(0.25))
+                    .fill(palette.ink(0.25))
                     .frame(width: 3)
                 inline(line, size: fontSize)
                     .foregroundColor(.primary.opacity(0.8))
@@ -58,7 +59,7 @@ struct MarkdownMessageView: View {
                     .textSelection(.enabled)
                     .padding(10)
             }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: 6).fill(palette.well(0.35)))
         case .paragraph(let line):
             inline(line, size: fontSize)
         }

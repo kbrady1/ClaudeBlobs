@@ -117,6 +117,7 @@ struct HUDContentView: View {
     @ObservedObject var themeConfig: ThemeConfig
     @ObservedObject var tagStore: TagStore
     @Environment(\.notchInset) private var notchInset
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var isHoverExpanded = false
     @State private var isHovering = false
     @State private var knownAgentIds: Set<String> = []
@@ -140,6 +141,7 @@ struct HUDContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             content
+                .environment(\.colorScheme, hudColorScheme)
                 .padding(.top, notchInset)
                 .onHover { hovering in
                     if themeConfig.hoverToExpandDisabled { return }
@@ -178,6 +180,22 @@ struct HUDContentView: View {
                 // Collapsing always returns to a single row next time it opens.
                 expansionState.expandedRowCount = 1
             }
+        }
+    }
+
+    /// The HUD hangs from the notch on a solid black panel by default, so its
+    /// text has to contrast with that panel, not with the system appearance.
+    /// A custom solid color picks light or dark by its luminance; materials
+    /// and glass are drawn by the system and follow its appearance.
+    private var hudColorScheme: ColorScheme {
+        guard themeConfig.backgroundEnabled else { return .dark }
+        switch resolvedBackgroundStyle {
+        case .color(let color):
+            let ns = NSColor(color).usingColorSpace(.sRGB) ?? .black
+            let luminance = 0.299 * ns.redComponent + 0.587 * ns.greenComponent + 0.114 * ns.blueComponent
+            return luminance < 0.5 ? .dark : .light
+        case .material, .glass, .glassClear:
+            return systemColorScheme
         }
     }
 

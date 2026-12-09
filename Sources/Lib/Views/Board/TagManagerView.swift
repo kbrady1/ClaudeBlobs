@@ -87,6 +87,7 @@ struct TagManagerView: View {
 }
 
 private struct TagEditorRow: View {
+    @Environment(\.palette) private var palette
     let tag: AgentTag
     let onChange: (AgentTag) -> Void
     let onDelete: () -> Void
@@ -156,7 +157,7 @@ private struct TagEditorRow: View {
                 }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(palette.ink(0.05)))
     }
 
     private func commit() {
@@ -182,7 +183,7 @@ struct ColorPaletteRow: View {
                         .fill(Color(hex: hex) ?? .gray)
                         .frame(width: 12, height: 12)
                         .overlay(
-                            Circle().strokeBorder(Color.white, lineWidth: selected == hex ? 2 : 0)
+                            Circle().strokeBorder(Color.primary, lineWidth: selected == hex ? 2 : 0)
                         )
                 }
                 .buttonStyle(.plain)

@@ -29,7 +29,7 @@ struct SnoozeDurationPopover: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(highlightedIndex == index ? Color.white.opacity(0.12) : Color.clear)
+                                .fill(highlightedIndex == index ? Color.primary.opacity(0.12) : Color.clear)
                         )
                         .contentShape(Rectangle())
                     }

@@ -59,14 +59,13 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        // Force dark mode for every window and hosted SwiftUI view, regardless
-        // of the system appearance. Set before any window/view is created.
-        NSApp.appearance = NSAppearance(named: .darkAqua)
-
         store = AgentStore(snoozeFileURL: AgentStore.defaultSnoozeFileURL)
         expansionState = HUDExpansionState()
         ntfyConfig = NtfyConfig()
         themeConfig = ThemeConfig()
+        // Follow the system light/dark setting, or the pinned one, before any
+        // window or view is created.
+        themeConfig.applyAppearance()
         ntfyScheduler = NtfyScheduler(config: ntfyConfig)
         store.ntfyScheduler = ntfyScheduler
         soundConfig = SoundConfig()
@@ -236,7 +235,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         agentDisplayMenu.addItem(.separator())
 
-        let themeSettingsItem = NSMenuItem(title: "Color Themes\u{2026}", action: #selector(openThemeSettings), keyEquivalent: "")
+        let themeSettingsItem = NSMenuItem(title: "Themes\u{2026}", action: #selector(openThemeSettings), keyEquivalent: "")
         themeSettingsItem.target = self
         agentDisplayMenu.addItem(themeSettingsItem)
 
@@ -1031,8 +1030,10 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Color Themes"
-        window.contentView = NSHostingView(rootView: ThemeSettingsView(config: themeConfig))
+        window.title = "Themes"
+        let hosting = NSHostingView(rootView: ThemeSettingsView(config: themeConfig))
+        window.contentView = hosting
+        window.setContentSize(hosting.fittingSize)
         window.center()
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
