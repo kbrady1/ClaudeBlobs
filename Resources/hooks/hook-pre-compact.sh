@@ -13,9 +13,12 @@ ensure_status_file
 
 TS=$(now_ms)
 
+# Save the state before compaction so hook-post-compact.sh can restore it.
+# Background compaction runs while the session is idle and no Stop follows,
+# so PostCompact cannot assume the session goes back to "working".
 atomic_update "$STATUS_FILE" \
   --arg status "compacting" \
   --argjson ts "$TS" \
-  '(if .status != $status then .statusChangedAt = $ts else . end) | .status = $status | .updatedAt = $ts'
+  '(if .status != $status then .preCompact = {status, waitReason, statusChangedAt} | .statusChangedAt = $ts else . end) | .status = $status | .updatedAt = $ts'
 
 debug_log_result

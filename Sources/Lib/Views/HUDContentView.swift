@@ -25,6 +25,11 @@ final class HUDExpansionState: ObservableObject {
     @Published var statusOverrideAgent: Agent?
     @Published var snoozeAgent: Agent?
     @Published var snoozeIndex: Int = 0
+    /// True when the duration picker unlinks `snoozeAgent` from its
+    /// orchestrator instead of snoozing it.
+    @Published var snoozeIsUnlink = false
+    @Published var isShowingTagFilter = false
+    @Published var tagFilterIndex: Int = 0
 
     var isShowingPermission: Bool { permissionAgent != nil }
     var isShowingStatusOverride: Bool { statusOverrideAgent != nil }
@@ -53,10 +58,27 @@ final class HUDExpansionState: ObservableObject {
     func showSnooze(for agent: Agent) {
         snoozeAgent = agent
         snoozeIndex = 0
+        snoozeIsUnlink = false
+    }
+
+    func showUnlink(for agent: Agent) {
+        snoozeAgent = agent
+        snoozeIndex = 0
+        snoozeIsUnlink = true
     }
 
     func clearSnooze() {
         snoozeAgent = nil
+        snoozeIsUnlink = false
+    }
+
+    func showTagFilter() {
+        tagFilterIndex = 0
+        isShowingTagFilter = true
+    }
+
+    func clearTagFilter() {
+        isShowingTagFilter = false
     }
 
     func toggle(agentCount: Int) {
@@ -70,6 +92,7 @@ final class HUDExpansionState: ObservableObject {
 
     func collapse() {
         guard isKeyboardExpanded else { return }
+        isShowingTagFilter = false
         withAnimation(.spring(duration: 0.35, bounce: 0.1)) {
             isKeyboardExpanded = false
         }
@@ -92,6 +115,7 @@ struct HUDContentView: View {
     @ObservedObject var expansionState: HUDExpansionState
     @ObservedObject var ntfyScheduler: NtfyScheduler
     @ObservedObject var themeConfig: ThemeConfig
+    @ObservedObject var tagStore: TagStore
     @Environment(\.notchInset) private var notchInset
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var isHoverExpanded = false
@@ -134,7 +158,8 @@ struct HUDContentView: View {
                             if isHovering
                                 || expansionState.isRenaming
                                 || expansionState.isShowingPermission
-                                || expansionState.isShowingStatusOverride { return }
+                                || expansionState.isShowingStatusOverride
+                                || expansionState.isShowingTagFilter { return }
                             withAnimation(.spring(duration: 0.35, bounce: 0.1)) {
                                 isHoverExpanded = false
                             }
@@ -191,6 +216,7 @@ struct HUDContentView: View {
                 snoozedIds: store.snoozedSessionIds,
                 inFlightIds: store.conductorDemotedIds,
                 orchestratedIds: Set(store.agents.filter { store.isOrchestrated($0) }.map(\.id)),
+                orchestrateLinkedIds: Set(store.agents.filter { store.isOrchestrateLinked($0) }.map(\.id)),
                 snoozeUntil: store.snoozeUntil,
                 indefiniteSnoozeIds: store.indefiniteSnoozeIds,
                 notifiedIds: ntfyScheduler.notifiedSessionIds,
@@ -214,6 +240,12 @@ struct HUDContentView: View {
                     store.snooze(agent, for: duration)
                     expansionState.clearSnooze()
                 },
+                onRequestUnlink: { agent in expansionState.showUnlink(for: agent) },
+                onUnlink: { agent, duration in
+                    store.stopOrchestrating(agent, for: duration)
+                    expansionState.clearSnooze()
+                },
+                snoozePickerIsUnlink: expansionState.snoozeIsUnlink,
                 snoozePickerAgent: expansionState.snoozeAgent,
                 snoozePickerIndex: expansionState.snoozeIndex,
                 onSnoozePickerCancel: { expansionState.clearSnooze() },
@@ -257,7 +289,16 @@ struct HUDContentView: View {
                 },
                 onRowCountChange: { rows in
                     expansionState.expandedRowCount = rows
-                }
+                },
+                tags: tagStore.tags,
+                tagFilter: tagStore.hudFilter,
+                isShowingTagFilter: expansionState.isShowingTagFilter,
+                tagFilterIndex: expansionState.tagFilterIndex,
+                onRequestTagFilter: { expansionState.showTagFilter() },
+                onToggleTagFilter: { tagStore.toggleHUDFilter(tagId: $0) },
+                onToggleUntaggedFilter: { tagStore.toggleHUDUntaggedFilter() },
+                onClearTagFilter: { tagStore.clearHUDFilter() },
+                onTagFilterCancel: { expansionState.clearTagFilter() }
             )
             .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
         } else {

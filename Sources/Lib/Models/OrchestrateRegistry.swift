@@ -32,6 +32,10 @@ struct OrchestrateUnit: Equatable, Sendable {
         !paused && stage.isDriven
     }
 
+    /// Whether the session still belongs to a live run, driven or not. A
+    /// paused unit still belongs to its run, so it keeps the link badge.
+    var isLinked: Bool { stage.isDriven }
+
     /// Short board label, e.g. `ENG-17773 · implementing`.
     var label: String { "\(ticket) · \(stage.label)" }
 }
@@ -96,6 +100,17 @@ enum OrchestrateStage: Equatable, Sendable {
     }
 }
 
+/// One open card in a run's "Needs you" panel (`needsAction.json`).
+struct OrchestrateNeedsYouCard: Equatable, Sendable {
+    /// The card id, e.g. `act-0156`.
+    let id: String
+    /// The ticket the card is about, e.g. `ENG-18262`.
+    let unit: String
+    let headline: String
+    /// When the daemon opened the card. A card newer than a snooze ends it.
+    var createdAt: Date? = nil
+}
+
 /// A snapshot of every `/orchestrate` run on this machine, read from the
 /// cross-run registry and the state file each run points at.
 ///
@@ -107,12 +122,28 @@ enum OrchestrateStage: Equatable, Sendable {
 struct OrchestrateSnapshot: Equatable, Sendable {
     /// Every driven unit, keyed by the Superset terminal its worker runs in.
     let unitsByTerminal: [String: OrchestrateUnit]
+    /// Open "Needs you" cards, keyed by the Superset workspace path the
+    /// orchestrator session runs in. A run outside a Superset workspace has
+    /// no key, because no session cwd identifies its orchestrator.
+    var needsYouByWorkspace: [String: [OrchestrateNeedsYouCard]] = [:]
 
     static let empty = OrchestrateSnapshot(unitsByTerminal: [:])
 
     func unit(forTerminal terminalId: String?) -> OrchestrateUnit? {
         guard let terminalId else { return nil }
         return unitsByTerminal[terminalId]
+    }
+
+    /// Open "Needs you" cards for the orchestrator session at `cwd`. The
+    /// session runs from its workspace root, but a `cd` into a subdirectory
+    /// still belongs to the same workspace.
+    func needsYou(forCwd cwd: String?) -> [OrchestrateNeedsYouCard] {
+        guard let cwd, !needsYouByWorkspace.isEmpty else { return [] }
+        let path = URL(fileURLWithPath: cwd).standardizedFileURL.path
+        return needsYouByWorkspace
+            .filter { path == $0.key || path.hasPrefix($0.key + "/") }
+            .flatMap(\.value)
+            .sorted { $0.id < $1.id }
     }
 
     static var defaultRegistryURL: URL {
@@ -138,6 +169,7 @@ enum OrchestrateRegistry {
         }
 
         var units: [String: OrchestrateUnit] = [:]
+        var needsYou: [String: [OrchestrateNeedsYouCard]] = [:]
         for (_, value) in orchestrators {
             guard let entry = value as? [String: Any] else { continue }
             // A daemon that died without unregistering leaves its entry behind.
@@ -145,6 +177,15 @@ enum OrchestrateRegistry {
             // the developer rather than staying hidden.
             if let pid = entry["pid"] as? Int, !isProcessAlive(pid) { continue }
             guard let statePath = entry["statePath"] as? String else { continue }
+
+            // Read before the unit check: a run with no units in flight can
+            // still have cards waiting on the developer.
+            if let workspace = workspacePath(forStatePath: statePath) {
+                let cards = loadNeedsYou(at: URL(fileURLWithPath: statePath)
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("needsAction.json"))
+                if !cards.isEmpty { needsYou[workspace, default: []] += cards }
+            }
 
             // unitSessionIds maps ticket -> Superset terminal id. The state file
             // carries the same terminal ids, but the registry is refreshed more
@@ -156,7 +197,48 @@ enum OrchestrateRegistry {
                 units[unit.terminalId] = unit
             }
         }
-        return OrchestrateSnapshot(unitsByTerminal: units)
+        return OrchestrateSnapshot(unitsByTerminal: units, needsYouByWorkspace: needsYou)
+    }
+
+    /// The Superset workspace an orchestrator runs from. The skill keeps each
+    /// run at `<workspace>/orchestrate/<PLN-####>/state.json`. Any other
+    /// layout (the `~/SourceCode/.artifacts` fallback) returns nil.
+    static func workspacePath(forStatePath statePath: String) -> String? {
+        let runDir = URL(fileURLWithPath: statePath).standardizedFileURL.deletingLastPathComponent()
+        let orchestrateDir = runDir.deletingLastPathComponent()
+        guard orchestrateDir.lastPathComponent == "orchestrate" else { return nil }
+        return orchestrateDir.deletingLastPathComponent().path
+    }
+
+    /// The daemon writes `toISOString()` timestamps, which carry milliseconds.
+    private static func parseTimestamp(_ raw: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: raw) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
+    }
+
+    /// Reads a run's `needsAction.json` and keeps the open cards the dashboard
+    /// shows under "Needs you". A card of kind `orchestrator` waits on the
+    /// orchestrator, not the developer, so the dashboard lists it apart.
+    static func loadNeedsYou(at url: URL) -> [OrchestrateNeedsYouCard] {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["entries"] as? [[String: Any]] else {
+            return []
+        }
+        return entries.compactMap { entry in
+            guard entry["status"] as? String == "open",
+                  entry["kind"] as? String != "orchestrator",
+                  let id = entry["id"] as? String else { return nil }
+            return OrchestrateNeedsYouCard(
+                id: id,
+                unit: entry["unit"] as? String ?? "",
+                headline: entry["headline"] as? String ?? "",
+                createdAt: (entry["createdAt"] as? String).flatMap(parseTimestamp)
+            )
+        }
     }
 
     /// Reads one run's `state.json`, keeping only units the registry maps to a terminal.

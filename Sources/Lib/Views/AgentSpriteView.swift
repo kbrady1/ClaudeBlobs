@@ -41,10 +41,13 @@ struct AgentSpriteView: View {
     var onClockDismiss: (() -> Void)?
     /// When true, the clock badge is suppressed entirely (e.g. user dismissed it).
     var clockDismissed: Bool = false
+    /// When non-nil, hovering the orchestrated badge reveals an X; clicking invokes this.
+    var onOrchestrateUnlink: (() -> Void)?
     var animated: Bool = true
 
     @State private var animationPhase: CGFloat = 0
     @State private var isHoveringClock: Bool = false
+    @State private var isHoveringLink: Bool = false
     @State private var expressionFrame: Int = 0
     @State private var expressionTimer: AnyCancellable?
     @State private var bounceTimer: AnyCancellable?
@@ -104,11 +107,7 @@ struct AgentSpriteView: View {
 
             // Orchestrated worker badge: this session reports to an orchestrator.
             if isOrchestrated {
-                Image(systemName: BoardColumn.orchestratedSymbol)
-                    .font(.system(size: accentFont * 0.85, weight: .heavy))
-                    .foregroundColor(.white)
-                    .shadow(color: .black, radius: 2)
-                    .offset(x: -size * 0.35, y: -size * 0.35)
+                orchestratedBadgeOverlay
             }
 
             // Cron/loop clock badge (fallback when no working/permission icon is showing).
@@ -242,6 +241,37 @@ struct AgentSpriteView: View {
             return false
         }
         return isCronSession || isScheduledWakeup || isMonitorActive
+    }
+
+    @ViewBuilder
+    private var orchestratedBadgeOverlay: some View {
+        let icon = ZStack {
+            if isHoveringLink && onOrchestrateUnlink != nil {
+                Circle()
+                    .fill(Color.black.opacity(0.65))
+                    .frame(width: accentFont * 1.6, height: accentFont * 1.6)
+                Image(systemName: "xmark")
+                    .font(.system(size: accentFont * 0.9, weight: .heavy))
+                    .foregroundColor(.white)
+            } else {
+                Image(systemName: BoardColumn.orchestratedSymbol)
+                    .font(.system(size: accentFont * 0.85, weight: .heavy))
+                    .foregroundColor(.white)
+                    .shadow(color: .black, radius: 2)
+            }
+        }
+        .frame(width: accentFont * 1.6, height: accentFont * 1.6)
+
+        if let onOrchestrateUnlink {
+            Button(action: onOrchestrateUnlink) { icon }
+                .buttonStyle(.plain)
+                .onHover { isHoveringLink = $0 }
+                .help("Unlink from orchestrator\u{2026}")
+                .offset(x: -size * 0.35, y: -size * 0.35)
+        } else {
+            icon
+                .offset(x: -size * 0.35, y: -size * 0.35)
+        }
     }
 
     @ViewBuilder

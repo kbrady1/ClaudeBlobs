@@ -69,6 +69,27 @@ struct AskQuestion: Codable, Equatable, Sendable {
     }
 }
 
+/// The state a session had when compaction started, saved by
+/// hook-pre-compact.sh so hook-post-compact.sh can restore it.
+struct PreCompactState: Codable, Equatable, Sendable {
+    var status: AgentStatus?
+    var waitReason: String?
+    var statusChangedAt: Int64?
+
+    init(status: AgentStatus?, waitReason: String? = nil, statusChangedAt: Int64? = nil) {
+        self.status = status
+        self.waitReason = waitReason
+        self.statusChangedAt = statusChangedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try? container.decodeIfPresent(AgentStatus.self, forKey: .status)
+        waitReason = try container.decodeIfPresent(String.self, forKey: .waitReason)
+        statusChangedAt = try container.decodeIfPresent(Int64.self, forKey: .statusChangedAt)
+    }
+}
+
 struct Agent: Codable, Identifiable, Equatable, Sendable {
     var provider: AgentProvider
     let sessionId: String
@@ -106,9 +127,15 @@ struct Agent: Codable, Identifiable, Equatable, Sendable {
     var taskCompletedAt: Int64?
     var firstPrompt: String?
     var pendingQuestions: [AskQuestion]?
+    /// Set while `status` is `.compacting`. Nil when no compaction is running.
+    var preCompact: PreCompactState?
     var createdAt: Int64?
     var updatedAt: Int64
     var statusChangedAt: Int64?
+    /// Open "Needs you" cards of the `/orchestrate` run this session
+    /// orchestrates. Joined in by `AgentStore` from the run registry, never
+    /// read from or written to the status file.
+    var orchestrateNeedsYouCards: [OrchestrateNeedsYouCard] = []
 
     var id: String { "\(provider.rawValue):\(sessionId)" }
 
@@ -196,6 +223,7 @@ struct Agent: Codable, Identifiable, Equatable, Sendable {
         case taskCompletedAt
         case firstPrompt
         case pendingQuestions
+        case preCompact
         case createdAt
         case updatedAt
         case statusChangedAt
@@ -228,6 +256,7 @@ struct Agent: Codable, Identifiable, Equatable, Sendable {
         taskCompletedAt = try container.decodeIfPresent(Int64.self, forKey: .taskCompletedAt)
         firstPrompt = try container.decodeIfPresent(String.self, forKey: .firstPrompt)
         pendingQuestions = try? container.decodeIfPresent([AskQuestion].self, forKey: .pendingQuestions)
+        preCompact = try? container.decodeIfPresent(PreCompactState.self, forKey: .preCompact)
         createdAt = try container.decodeIfPresent(Int64.self, forKey: .createdAt)
         updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
         statusChangedAt = try container.decodeIfPresent(Int64.self, forKey: .statusChangedAt)
@@ -541,6 +570,31 @@ struct Agent: Codable, Identifiable, Equatable, Sendable {
         guard monitorActive else { return false }
         guard let expiresAt = monitorExpiresAt else { return true }
         return Int64(Date().timeIntervalSince1970 * 1000) < expiresAt
+    }
+
+    /// How long a compaction may run before the store stops trusting the
+    /// `.compacting` status. Observed compactions finish in about a minute.
+    /// PostCompact does not fire when a compaction fails or is cancelled.
+    static let compactionTimeoutMs: Int64 = 10 * 60 * 1000
+
+    /// When a stuck `.compacting` status expires, or nil when the agent is not
+    /// compacting or has no saved pre-compaction state.
+    var compactionDeadline: Int64? {
+        guard status == .compacting, preCompact?.status != nil else { return nil }
+        return (statusChangedAt ?? updatedAt) + Self.compactionTimeoutMs
+    }
+
+    /// This agent with the pre-compaction state restored once the compaction
+    /// timeout passes. Returns the agent unchanged before the deadline.
+    func restoringExpiredCompaction(nowMs: Int64) -> Agent {
+        guard let deadline = compactionDeadline, nowMs >= deadline,
+              let saved = preCompact, let savedStatus = saved.status else { return self }
+        var copy = self
+        copy.status = savedStatus
+        copy.waitReason = saved.waitReason
+        copy.statusChangedAt = saved.statusChangedAt ?? statusChangedAt
+        copy.preCompact = nil
+        return copy
     }
 
     var isTaskJustCompleted: Bool {

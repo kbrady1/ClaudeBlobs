@@ -9,12 +9,26 @@ struct AgentStatusSource: Equatable {
 
 final class AgentStore: ObservableObject {
     @Published var agents: [Agent] = []
-    @Published var snoozedSessionIds: Set<String> = []
+    @Published var snoozedSessionIds: Set<String> = [] {
+        didSet { saveSnoozes() }
+    }
     /// Wake time for timed snoozes. Absent for untimed snoozes and unsnoozed agents.
-    @Published var snoozeUntil: [String: Date] = [:]
+    @Published var snoozeUntil: [String: Date] = [:] {
+        didSet { saveSnoozes() }
+    }
     /// Snoozes that a status change does not end. Only a manual wake ends them.
-    @Published var indefiniteSnoozeIds: Set<String> = []
-    @Published var snoozedAt: [String: Date] = [:]
+    @Published var indefiniteSnoozeIds: Set<String> = [] {
+        didSet { saveSnoozes() }
+    }
+    @Published var snoozedAt: [String: Date] = [:] {
+        didSet { saveSnoozes() }
+    }
+    /// Where snoozes persist across launches. Nil turns persistence off.
+    private let snoozeFileURL: URL?
+    /// Last bytes written to `snoozeFileURL`, so an unchanged state is not rewritten.
+    private var lastSavedSnoozeData: Data?
+    /// Suppresses saves while `loadSnoozes()` sets the snooze properties one by one.
+    private var isRestoringSnoozes = false
     private var snoozeTimers: [String: DispatchWorkItem] = [:]
     /// Session IDs that have an active cron/loop schedule. Persisted across launches.
     @Published var cronSessionIds: Set<String> = {
@@ -37,6 +51,9 @@ final class AgentStore: ObservableObject {
     private var lastSeenStatusChangedAt: [String: Int64] = [:]
     private var lastSeenEffectiveStatus: [String: AgentStatus] = [:]
     private var peekTimer: DispatchWorkItem?
+    /// Reloads when the earliest stuck compaction expires, because no status
+    /// file write may arrive to trigger a reload.
+    private var compactionTimeoutTimer: DispatchWorkItem?
 
     var ntfyScheduler: NtfyScheduler?
     var soundPlayer: SoundPlayer?
@@ -47,16 +64,33 @@ final class AgentStore: ObservableObject {
     /// here is what claims the workers that first pass could not see a unit for.
     var orchestrateStore: OrchestrateStore? {
         didSet {
-            applyOrchestrateSnapshot(to: agents)
+            // "Needs you" cards rewrite the published agents, so they need the
+            // status files read again. Otherwise joining the units is enough.
+            if orchestrateStore?.snapshot.needsYouByWorkspace ?? [:] != appliedNeedsYou {
+                reload()
+            } else {
+                applyOrchestrateSnapshot(to: agents)
+            }
+            // `dropFirst`: the lines above already applied the current snapshot.
+            // Its delayed copy raced a `reload()` that ran in between.
             orchestrateSubscription = orchestrateStore?.$snapshot
+                .dropFirst()
                 .receive(on: RunLoop.main)
-                .sink { [weak self] _ in
+                .sink { [weak self] snapshot in
                     guard let self else { return }
-                    self.applyOrchestrateSnapshot(to: self.agents)
+                    // "Needs you" cards rewrite the published agents, so a
+                    // change in them needs the raw status files read again.
+                    if snapshot.needsYouByWorkspace != self.appliedNeedsYou {
+                        self.reload()
+                    } else {
+                        self.applyOrchestrateSnapshot(to: self.agents)
+                    }
                 }
         }
     }
     private var orchestrateSubscription: AnyCancellable?
+    /// The "Needs you" cards the last `reload()` applied to `agents`.
+    private var appliedNeedsYou: [String: [OrchestrateNeedsYouCard]] = [:]
 
     private let statusSources: [AgentStatusSource]
     private var watchers: [StatusFileWatcher] = []
@@ -72,10 +106,14 @@ final class AgentStore: ObservableObject {
     var collapsedAgents: [Agent] {
         let subs = subAgentIds
         var result = agents.filter {
+            guard !snoozedSessionIds.contains($0.id), !subs.contains($0.id) else { return false }
+            guard matchesHUDTagFilter($0) else { return false }
+            // The loop, monitor, working, and orchestrated-worker rules never
+            // hide an orchestrator. The Conductor still can, because it reads
+            // whether the orchestrator's last message needs the developer.
+            if isOrchestratorTagged($0) { return !isConductorDemoted($0) }
             let effective = effectiveStatus(of: $0)
             return (!hideWorkingAgents || effective.visibleWhenCollapsed)
-                && !snoozedSessionIds.contains($0.id)
-                && !subs.contains($0.id)
                 && !cronIsQuiet($0)
                 // An orchestrated worker reports to its orchestrator, not to
                 // the developer, so it stays out of the compact row entirely
@@ -96,7 +134,8 @@ final class AgentStore: ObservableObject {
 
     /// Sessions the expanded HUD should render as not-actionable-yet (dimmed).
     var conductorDemotedIds: Set<String> {
-        conductorHUDEnabled ? conductorInFlightIds : []
+        guard conductorHUDEnabled else { return [] }
+        return Set(agents.filter { isConductorDemoted($0) }.map(\.id))
     }
 
     /// The Conductor only orders the HUD once it has ranked something.
@@ -105,8 +144,41 @@ final class AgentStore: ObservableObject {
     /// True when the Conductor says work is still running in this session and
     /// the HUD is following the Conductor. Such a session is not actionable
     /// yet, so the HUD sorts it to the end and dims it rather than hiding it.
+    /// Open "Needs you" cards win over an in-flight verdict, including one
+    /// the Conductor made before the cards opened.
     func isConductorDemoted(_ agent: Agent) -> Bool {
-        conductorHUDEnabled && conductorInFlightIds.contains(agent.id)
+        conductorHUDEnabled && conductorInFlightIds.contains(agent.id) && !agent.hasOrchestrateNeedsYou
+    }
+
+    /// Session IDs (`Agent.sessionId`) tagged as an orchestrator, mirrored from
+    /// `TagStore`. Confirmed and inferred tags both count.
+    @Published var orchestratorTaggedSessionIds: Set<String> = []
+
+    /// Whether the session carries the orchestrator tag. The loop, monitor,
+    /// wakeup, working, and orchestrated-worker rules never hide such a session.
+    /// Only a manual snooze or a Conductor in-flight verdict hides it.
+    func isOrchestratorTagged(_ agent: Agent) -> Bool {
+        orchestratorTaggedSessionIds.contains(agent.sessionId)
+    }
+
+    /// Tag ids per session (`Agent.sessionId`), mirrored from `TagStore`.
+    /// Confirmed and inferred tags both count.
+    @Published var sessionTagIds: [String: Set<String>] = [:]
+
+    /// The HUD tag filter, mirrored from `TagStore.hudFilter`. It hides
+    /// non-matching sessions from the collapsed and expanded HUD.
+    @Published var hudTagFilter = TagFilter()
+
+    /// Whether the HUD tag filter lets this session through.
+    func matchesHUDTagFilter(_ agent: Agent) -> Bool {
+        hudTagFilter.matches(sessionTagIds: sessionTagIds[agent.sessionId] ?? [])
+    }
+
+    /// Whether an automatic rule pushes this session to the end of the
+    /// expanded list. A manual snooze is not an automatic rule.
+    private func isAutoDemoted(_ agent: Agent) -> Bool {
+        if isOrchestratorTagged(agent) { return isConductorDemoted(agent) }
+        return cronIsQuiet(agent) || isConductorDemoted(agent) || isOrchestrated(agent)
     }
 
     /// Existing HUD order: effective status priority, newest first within a tier.
@@ -143,14 +215,15 @@ final class AgentStore: ObservableObject {
         return agents.filter { !subs.contains($0.id) }
     }
 
-    /// Top-level agents sorted with snoozed and quiet cron sessions at the end.
+    /// Top-level agents that pass the HUD tag filter, sorted with snoozed and
+    /// quiet cron sessions at the end.
     var sortedTopLevelAgents: [Agent] {
         let snoozed = snoozedSessionIds
         let prioritySort = sortByPriority
         let conductorSort = usesConductorOrder
-        return topLevelAgents.sorted { a, b in
-            let aDemoted = snoozed.contains(a.id) || cronIsQuiet(a) || isConductorDemoted(a) || isOrchestrated(a)
-            let bDemoted = snoozed.contains(b.id) || cronIsQuiet(b) || isConductorDemoted(b) || isOrchestrated(b)
+        return topLevelAgents.filter { matchesHUDTagFilter($0) }.sorted { a, b in
+            let aDemoted = snoozed.contains(a.id) || isAutoDemoted(a)
+            let bDemoted = snoozed.contains(b.id) || isAutoDemoted(b)
             if aDemoted != bDemoted { return !aDemoted }
             if conductorSort { return conductorPrecedes(a, b) }
             if prioritySort { return priorityPrecedes(a, b) }
@@ -185,6 +258,8 @@ final class AgentStore: ObservableObject {
     /// Whether a cron session is in a quiet state (waiting+done, no errors) and should be auto-hidden.
     func cronIsQuiet(_ agent: Agent) -> Bool {
         if dismissedClockIds.contains(agent.id) { return false }
+        // An orchestrator with open "Needs you" cards is never quiet.
+        if agent.hasOrchestrateNeedsYou { return false }
         let isCron = cronSessionIds.contains(agent.id)
         let isWakeup = agent.isScheduledWakeup
         let isMonitor = agent.isMonitorActive
@@ -215,25 +290,109 @@ final class AgentStore: ObservableObject {
             return
         }
         snoozeUntil[agent.id] = wakeDate
+        scheduleSnoozeWake(id: agent.id, at: wakeDate)
+    }
 
+    private func scheduleSnoozeWake(id: String, at wakeDate: Date) {
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.snoozeTimers.removeValue(forKey: agent.id)
+            self.snoozeTimers.removeValue(forKey: id)
             // Only auto-wake if this is still the same snooze (not replaced/cleared since).
-            guard self.snoozeUntil[agent.id] == wakeDate else { return }
-            self.unsnooze(agent)
+            guard self.snoozeUntil[id] == wakeDate else { return }
+            self.unsnooze(id: id)
         }
-        snoozeTimers[agent.id] = workItem
+        snoozeTimers[id] = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wakeDate.timeIntervalSinceNow), execute: workItem)
     }
 
     func unsnooze(_ agent: Agent) {
-        snoozedSessionIds.remove(agent.id)
-        snoozedAt.removeValue(forKey: agent.id)
-        snoozeUntil.removeValue(forKey: agent.id)
-        indefiniteSnoozeIds.remove(agent.id)
-        snoozeTimers[agent.id]?.cancel()
-        snoozeTimers.removeValue(forKey: agent.id)
+        unsnooze(id: agent.id)
+    }
+
+    private func unsnooze(id: String) {
+        snoozedSessionIds.remove(id)
+        snoozedAt.removeValue(forKey: id)
+        snoozeUntil.removeValue(forKey: id)
+        indefiniteSnoozeIds.remove(id)
+        snoozeTimers[id]?.cancel()
+        snoozeTimers.removeValue(forKey: id)
+    }
+
+    // MARK: - Snooze persistence
+
+    static var defaultSnoozeFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("ClaudeBlobs/snoozes.json")
+    }
+
+    private struct SnoozeSnapshot: Codable {
+        var snoozedIds: [String]
+        var snoozeUntil: [String: Date]
+        var indefiniteIds: [String]
+        var snoozedAt: [String: Date]
+        /// Status and `statusChangedAt` each snoozed session had at save time.
+        /// Restoring them lets the first reload end an until-next-message
+        /// snooze whose session moved on while the app was not running.
+        var lastStatus: [String: AgentStatus]
+        var lastStatusChangedAt: [String: Int64]
+    }
+
+    private func saveSnoozes() {
+        guard let snoozeFileURL, !isRestoringSnoozes else { return }
+        let ids = snoozedSessionIds
+        let snapshot = SnoozeSnapshot(
+            snoozedIds: ids.sorted(),
+            snoozeUntil: snoozeUntil,
+            indefiniteIds: indefiniteSnoozeIds.sorted(),
+            snoozedAt: snoozedAt,
+            lastStatus: lastSeenStatus.filter { ids.contains($0.key) },
+            lastStatusChangedAt: lastSeenStatusChangedAt.filter { ids.contains($0.key) }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(snapshot), data != lastSavedSnoozeData else { return }
+        try? fileManager.createDirectory(
+            at: snoozeFileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        do {
+            try data.write(to: snoozeFileURL, options: .atomic)
+            lastSavedSnoozeData = data
+        } catch {
+            DebugLog.shared.log("Snooze save failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Restores snoozes saved by an earlier launch. A timed snooze whose wake
+    /// time has passed is dropped. The first `reload()` drops snoozes for
+    /// sessions that no longer exist.
+    private func loadSnoozes() {
+        guard let snoozeFileURL, let data = try? Data(contentsOf: snoozeFileURL) else { return }
+        guard let snapshot = try? JSONDecoder().decode(SnoozeSnapshot.self, from: data) else {
+            CorruptFile.quarantine(snoozeFileURL, store: "AgentStore snoozes")
+            return
+        }
+        isRestoringSnoozes = true
+        defer {
+            isRestoringSnoozes = false
+            saveSnoozes()
+        }
+        let now = Date()
+        let expired = Set(snapshot.snoozeUntil.filter { $0.value <= now }.keys)
+        let ids = Set(snapshot.snoozedIds).subtracting(expired)
+        snoozedSessionIds = ids
+        indefiniteSnoozeIds = Set(snapshot.indefiniteIds).intersection(ids)
+        snoozedAt = snapshot.snoozedAt.filter { ids.contains($0.key) }
+        snoozeUntil = snapshot.snoozeUntil.filter { ids.contains($0.key) }
+        for (id, status) in snapshot.lastStatus where ids.contains(id) {
+            lastSeenStatus[id] = status
+        }
+        for (id, changedAt) in snapshot.lastStatusChangedAt where ids.contains(id) {
+            lastSeenStatusChangedAt[id] = changedAt
+        }
+        for (id, wakeDate) in snoozeUntil {
+            scheduleSnoozeWake(id: id, at: wakeDate)
+        }
     }
 
     func dismiss(_ agent: Agent) {
@@ -268,6 +427,12 @@ final class AgentStore: ObservableObject {
     /// Such a session is treated as an ordinary session again until the
     /// developer hands it back.
     @Published var orchestrateOptedOutIds: Set<String> = []
+    /// Re-link time for timed opt-outs. Absent for indefinite and
+    /// until-next-message opt-outs.
+    @Published var orchestrateOptOutUntil: [String: Date] = [:]
+    /// Opt-outs that end on the session's next status change.
+    private var orchestrateOptOutUntilNextMessageIds: Set<String> = []
+    private var orchestrateOptOutTimers: [String: DispatchWorkItem] = [:]
 
     /// Whether this session is an `/orchestrate` worker the board should park
     /// out of the way. False once the worker needs a human, or once the
@@ -280,6 +445,13 @@ final class AgentStore: ObservableObject {
             unit: orchestrateUnits[agent.id],
             effectiveStatus: effectiveStatus(of: agent)
         )
+    }
+
+    /// Whether the session belongs to a live `/orchestrate` run, even when the
+    /// run has handed it back to the developer (paused, silent, or asking
+    /// permission). Drives the link badge, not hiding.
+    func isOrchestrateLinked(_ agent: Agent) -> Bool {
+        orchestrateUnits[agent.id]?.isLinked ?? false
     }
 
     /// The `/orchestrate` unit driving this session, when one does.
@@ -305,7 +477,7 @@ final class AgentStore: ObservableObject {
 
         // A worker handed back is no longer opted out of anything.
         for id in orchestrateOptedOutIds.subtracting(next) {
-            orchestrateOptedOutIds.remove(id)
+            clearOrchestrateOptOut(id: id)
         }
 
         if orchestrateUnits != units { orchestrateUnits = units }
@@ -323,14 +495,41 @@ final class AgentStore: ObservableObject {
     }
 
     /// Takes an orchestrated worker back: it returns to its normal column and
-    /// to the HUD.
-    func stopOrchestrating(_ agent: Agent) {
+    /// to the HUD. The worker re-links to its orchestrator when `duration`
+    /// ends. `.untilNextMessage` ends on the next status change.
+    /// `.indefinite` ends only on a manual hand-back.
+    func stopOrchestrating(_ agent: Agent, for duration: SnoozeDuration = .indefinite) {
+        clearOrchestrateOptOut(id: agent.id)
         orchestrateOptedOutIds.insert(agent.id)
+        if duration == .untilNextMessage {
+            orchestrateOptOutUntilNextMessageIds.insert(agent.id)
+        }
+        guard let relinkDate = duration.wakeDate() else { return }
+        orchestrateOptOutUntil[agent.id] = relinkDate
+
+        let id = agent.id
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.orchestrateOptOutTimers.removeValue(forKey: id)
+            // Only re-link if this is still the same opt-out.
+            guard self.orchestrateOptOutUntil[id] == relinkDate else { return }
+            self.clearOrchestrateOptOut(id: id)
+        }
+        orchestrateOptOutTimers[id] = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, relinkDate.timeIntervalSinceNow), execute: workItem)
     }
 
     /// Hands a session back to its orchestrator after an opt-out.
     func resumeOrchestrating(_ agent: Agent) {
-        orchestrateOptedOutIds.remove(agent.id)
+        clearOrchestrateOptOut(id: agent.id)
+    }
+
+    private func clearOrchestrateOptOut(id: String) {
+        orchestrateOptedOutIds.remove(id)
+        orchestrateOptOutUntil.removeValue(forKey: id)
+        orchestrateOptOutUntilNextMessageIds.remove(id)
+        orchestrateOptOutTimers[id]?.cancel()
+        orchestrateOptOutTimers.removeValue(forKey: id)
     }
 
     /// Sessions whose clock badge has been hand-dismissed. Treated as no-longer-cron
@@ -431,6 +630,7 @@ final class AgentStore: ObservableObject {
         statusDirectory: URL? = nil,
         statusSources: [AgentStatusSource]? = nil,
         enableWatcher: Bool = true,
+        snoozeFileURL: URL? = nil,
         isProcessAlive: @escaping (Int) -> Bool = { pid in kill(Int32(pid), 0) == 0 },
         isHeadlessInvocation: @escaping (Int) -> Bool = { pid in
             ProcessTree.isHeadlessClaudeInvocation(pid: Int32(pid))
@@ -447,6 +647,8 @@ final class AgentStore: ObservableObject {
         }
         self.isProcessAlive = isProcessAlive
         self.isHeadlessInvocation = isHeadlessInvocation
+        self.snoozeFileURL = snoozeFileURL
+        loadSnoozes()
 
         if enableWatcher {
             for source in self.statusSources {
@@ -474,9 +676,13 @@ final class AgentStore: ObservableObject {
         forceRefreshSupersetWorkspaceNames()
     }
 
-    private func forceRefreshSupersetWorkspaceNames() {
+    /// `contextWorkspaceId` is any live Superset workspace; the lookup needs
+    /// one when the CLI's own login has expired.
+    private func forceRefreshSupersetWorkspaceNames(contextWorkspaceId: String? = nil) {
+        let contextWorkspaceId = contextWorkspaceId ?? agents.lazy.compactMap(\.supersetWorkspace).first
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let names = SupersetWorkspaceLookup.fetchNames()
+            // Keep the last known names when the CLI call fails.
+            guard let names = SupersetWorkspaceLookup.fetchNames(contextWorkspaceId: contextWorkspaceId) else { return }
             DispatchQueue.main.async {
                 self?.supersetWorkspaceNames = names
             }
@@ -536,12 +742,19 @@ final class AgentStore: ObservableObject {
             agent.pid == 0 || !isHeadlessInvocation(agent.pid)
         }
 
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+        // A compaction that never fires PostCompact (failure, cancel) would
+        // leave the agent purple forever. Past the timeout, show the state the
+        // agent had before compaction started.
+        loaded = loaded.map { $0.restoringExpiredCompaction(nowMs: nowMs) }
+        scheduleCompactionTimeout(for: loaded, nowMs: nowMs)
+
         // Sweep stale subagents (pid==0). The SubagentStop hook is not guaranteed
         // to fire (subagent crash, parent compaction, user escape) and pid==0
         // always passes the kill(pid, 0) liveness probe, so without this they
         // accumulate forever. hook-post-tool.sh refreshes updatedAt for live
         // subagents, so an active child won't trip the staleness threshold.
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let stalenessThresholdMs: Int64 = 5 * 60 * 1000  // 5 minutes
         // Tolerate duplicate sessionIds (e.g. a stray status file written under a
         // different name): keep the more recently updated entry. PID-based dedup
@@ -654,6 +867,10 @@ final class AgentStore: ObservableObject {
         let alertingStatuses: Set<AgentStatus> = [.permission, .waiting, .starting]
         var changedIds: Set<String> = []
         for agent in loaded {
+            // Compaction is transparent: a background compaction takes an idle
+            // agent through compacting and back to the same status, and that
+            // round trip must not unsnooze, peek, or play a sound.
+            if agent.status == .compacting { continue }
             let prevStatus = lastSeenStatus[agent.id]
             let statusChanged = prevStatus != nil && prevStatus != agent.status
             let prevChangedAt = lastSeenStatusChangedAt[agent.id]
@@ -663,9 +880,19 @@ final class AgentStore: ObservableObject {
                       let previous = prevChangedAt else { return false }
                 return current > previous
             }()
-            if statusChanged || turnAdvanced {
+            // A "Needs you" card opened after the snooze asks for the
+            // developer the same way a new message does.
+            let cardSinceSnooze: Bool = {
+                guard let snoozed = snoozedAt[agent.id], !indefiniteSnoozeIds.contains(agent.id),
+                      let snapshot = orchestrateStore?.snapshot else { return false }
+                return snapshot.needsYou(forCwd: agent.cwd).contains { ($0.createdAt ?? .distantPast) > snoozed }
+            }()
+            if statusChanged || turnAdvanced || cardSinceSnooze {
                 if snoozedSessionIds.contains(agent.id) && !indefiniteSnoozeIds.contains(agent.id) {
                     unsnooze(agent)
+                }
+                if orchestrateOptOutUntilNextMessageIds.contains(agent.id) {
+                    resumeOrchestrating(agent)
                 }
                 changedIds.insert(agent.id)
             }
@@ -743,10 +970,19 @@ final class AgentStore: ObservableObject {
                 statusOverrideAnchors.removeValue(forKey: id)
                 continue
             }
-            if current.status != anchor {
+            // Compaction returns the agent to its prior status; keep the override.
+            if current.status != anchor && current.status != .compacting {
                 statusOverrides.removeValue(forKey: id)
                 statusOverrideAnchors.removeValue(forKey: id)
             }
+        }
+        // An orchestrator whose run has open "Needs you" cards waits on the
+        // developer. Applied after the raw-status bookkeeping above, so a card
+        // does not count as a status change, and before the manual override,
+        // so the developer's own choice still wins.
+        appliedNeedsYou = orchestrateStore?.snapshot.needsYouByWorkspace ?? [:]
+        if let snapshot = orchestrateStore?.snapshot, !snapshot.needsYouByWorkspace.isEmpty {
+            loaded = loaded.map { $0.applyingOrchestrateNeedsYou(snapshot.needsYou(forCwd: $0.cwd)) }
         }
         if !statusOverrides.isEmpty {
             loaded = loaded.map { agent in
@@ -766,12 +1002,11 @@ final class AgentStore: ObservableObject {
 
         // Pick up names for newly-seen Superset workspaces right away instead
         // of waiting for the periodic refresh.
-        let hasUnknownWorkspace = loaded.contains { agent in
-            guard let workspace = agent.supersetWorkspace else { return false }
-            return supersetWorkspaceNames[workspace] == nil
+        let unknownWorkspace = loaded.lazy.compactMap(\.supersetWorkspace).first {
+            self.supersetWorkspaceNames[$0] == nil
         }
-        if hasUnknownWorkspace {
-            forceRefreshSupersetWorkspaceNames()
+        if let unknownWorkspace {
+            forceRefreshSupersetWorkspaceNames(contextWorkspaceId: unknownWorkspace)
         }
 
         // Resolve host app icons for new PIDs
@@ -795,6 +1030,7 @@ final class AgentStore: ObservableObject {
             for agent in loaded {
                 let kids = childrenOf(agent.id)
                 let effective = Agent.effectiveStatus(of: agent, children: kids)
+                if effective == .compacting { continue }
                 let prev = lastSeenEffectiveStatus[agent.id]
                 lastSeenEffectiveStatus[agent.id] = effective
 
@@ -816,6 +1052,16 @@ final class AgentStore: ObservableObject {
                 activeIds.contains($0.key)
             }
         }
+    }
+
+    private func scheduleCompactionTimeout(for agents: [Agent], nowMs: Int64) {
+        compactionTimeoutTimer?.cancel()
+        compactionTimeoutTimer = nil
+        guard let deadline = agents.compactMap(\.compactionDeadline).min() else { return }
+        let item = DispatchWorkItem { [weak self] in self?.reload() }
+        compactionTimeoutTimer = item
+        let delay = TimeInterval(max(0, deadline - nowMs)) / 1000 + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func statusDirectory(for provider: AgentProvider) -> URL? {

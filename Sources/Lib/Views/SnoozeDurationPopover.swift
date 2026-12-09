@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Popover for choosing how long to snooze a blob.
+/// Popover for choosing how long to snooze a blob, or how long to unlink an
+/// orchestrated blob from its orchestrator.
 struct SnoozeDurationPopover: View {
+    var title: String = "Snooze for\u{2026}"
     var highlightedIndex: Int = 0
     var onSelect: (SnoozeDuration) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Snooze for\u{2026}")
+            Text(title)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(.secondary)
             VStack(alignment: .leading, spacing: 2) {

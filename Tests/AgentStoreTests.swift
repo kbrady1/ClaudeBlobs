@@ -24,6 +24,25 @@ struct AgentStoreTests {
         #expect(store.agents.first?.provider == .claudeCode)
     }
 
+    @Test func hudTagFilterHidesNonMatchingSessions() throws {
+        for (id, pid) in [("tagged", 101), ("other", 102), ("untagged", 103)] {
+            let agent = Agent.fixture(sessionId: id, pid: pid, status: .waiting)
+            try JSONEncoder().encode(agent).write(to: tmpDir.appendingPathComponent("\(id).json"))
+        }
+        let store = AgentStore(statusDirectory: tmpDir, enableWatcher: false, isProcessAlive: { _ in true })
+        store.reload()
+        store.sessionTagIds = ["tagged": ["research"], "other": ["side-task"]]
+        #expect(store.sortedTopLevelAgents.count == 3)
+
+        store.hudTagFilter = TagFilter(tagIds: ["research"])
+        #expect(store.sortedTopLevelAgents.map(\.sessionId) == ["tagged"])
+        #expect(store.collapsedAgents.map(\.sessionId) == ["tagged"])
+
+        store.hudTagFilter = TagFilter(tagIds: ["research"], untagged: true)
+        #expect(Set(store.sortedTopLevelAgents.map(\.sessionId)) == ["tagged", "untagged"])
+        #expect(Set(store.collapsedAgents.map(\.sessionId)) == ["tagged", "untagged"])
+    }
+
     @Test func loadsAgentsFromMultipleProviders() throws {
         let root = tmpDir.appendingPathComponent("providers")
         let claudeDir = root.appendingPathComponent("claude")
@@ -199,6 +218,134 @@ struct AgentStoreTests {
         #expect(store.conductorDemotedIds == [running.id])
         store.conductorHUDEnabled = false
         #expect(store.conductorDemotedIds.isEmpty)
+    }
+
+    @Test func orchestratorTagExemptsSessionFromAutomaticHidingButNotSnoozeOrConductor() throws {
+        let monitor = Agent.fixture(
+            sessionId: "orch-monitor", pid: 710, status: .waiting,
+            waitReason: "done", monitorActive: true
+        )
+        let working = Agent.fixture(sessionId: "orch-working", pid: 711, status: .working)
+        let inFlight = Agent.fixture(sessionId: "orch-inflight", pid: 712, status: .waiting)
+        for agent in [monitor, working, inFlight] {
+            try JSONEncoder().encode(agent).write(to: tmpDir.appendingPathComponent("\(agent.sessionId).json"))
+        }
+
+        let store = AgentStore(statusDirectory: tmpDir, enableWatcher: false, isProcessAlive: { _ in true })
+        store.hideWorkingAgents = true
+        store.conductorHUDEnabled = true
+        store.reload()
+        store.conductorInFlightIds = [inFlight.id]
+
+        // Untagged: every automatic rule hides its session.
+        #expect(store.collapsedAgents.isEmpty)
+
+        store.orchestratorTaggedSessionIds = [monitor.sessionId, working.sessionId, inFlight.sessionId]
+        // The Conductor still hides an orchestrator it judged in flight.
+        #expect(Set(store.collapsedAgents.map(\.sessionId)) == ["orch-monitor", "orch-working"])
+        #expect(store.conductorDemotedIds == [inFlight.id])
+        #expect(store.sortedTopLevelAgents.last?.sessionId == "orch-inflight")
+
+        store.conductorInFlightIds = []
+        #expect(Set(store.collapsedAgents.map(\.sessionId)) == ["orch-monitor", "orch-working", "orch-inflight"])
+
+        // A manual snooze still hides an orchestrator.
+        store.snooze(store.agents.first { $0.sessionId == "orch-monitor" }!)
+        #expect(!store.collapsedAgents.map(\.sessionId).contains("orch-monitor"))
+    }
+
+    @Test func timedOrchestrateOptOutRecordsRelinkTimeAndClearsOnResume() throws {
+        let worker = Agent.fixture(sessionId: "worker", pid: 720, status: .waiting)
+        let store = AgentStore(statusDirectory: tmpDir, enableWatcher: false, isProcessAlive: { _ in true })
+
+        store.stopOrchestrating(worker, for: .oneHour)
+        #expect(store.orchestrateOptedOutIds == [worker.id])
+        #expect(store.orchestrateOptOutUntil[worker.id] != nil)
+
+        store.stopOrchestrating(worker, for: .indefinite)
+        #expect(store.orchestrateOptedOutIds == [worker.id])
+        #expect(store.orchestrateOptOutUntil[worker.id] == nil)
+
+        store.resumeOrchestrating(worker)
+        #expect(store.orchestrateOptedOutIds.isEmpty)
+    }
+
+    @Test func manualSnoozesPersistAcrossRestarts() throws {
+        let timed = Agent.fixture(sessionId: "snz-timed", pid: 730, status: .waiting, statusChangedAt: 1000)
+        let forever = Agent.fixture(sessionId: "snz-forever", pid: 731, status: .waiting, statusChangedAt: 1000)
+        let nextMessage = Agent.fixture(sessionId: "snz-next", pid: 732, status: .waiting, statusChangedAt: 1000)
+        let moved = Agent.fixture(sessionId: "snz-moved", pid: 733, status: .waiting, statusChangedAt: 1000)
+        for agent in [timed, forever, nextMessage, moved] {
+            try JSONEncoder().encode(agent).write(to: tmpDir.appendingPathComponent("\(agent.sessionId).json"))
+        }
+        let snoozeFile = tmpDir.appendingPathComponent("state/snoozes.json")
+
+        let first = AgentStore(statusDirectory: tmpDir, enableWatcher: false, snoozeFileURL: snoozeFile, isProcessAlive: { _ in true })
+        first.snooze(timed, for: .oneHour)
+        first.snooze(forever, for: .indefinite)
+        first.snooze(nextMessage, for: .untilNextMessage)
+        first.snooze(moved, for: .untilNextMessage)
+
+        // While the app is not running, one session moves on to a new turn.
+        var movedOn = moved
+        movedOn.status = .working
+        movedOn.statusChangedAt = 2000
+        try JSONEncoder().encode(movedOn).write(to: tmpDir.appendingPathComponent("\(moved.sessionId).json"))
+
+        let second = AgentStore(statusDirectory: tmpDir, enableWatcher: false, snoozeFileURL: snoozeFile, isProcessAlive: { _ in true })
+        #expect(second.snoozedSessionIds == [timed.id, forever.id, nextMessage.id])
+        #expect(second.indefiniteSnoozeIds == [forever.id])
+        #expect(second.snoozeUntil[timed.id] == first.snoozeUntil[timed.id])
+        #expect(second.snoozedAt[forever.id] != nil)
+
+        second.unsnooze(timed)
+        let third = AgentStore(statusDirectory: tmpDir, enableWatcher: false, snoozeFileURL: snoozeFile, isProcessAlive: { _ in true })
+        #expect(third.snoozedSessionIds == [forever.id, nextMessage.id])
+    }
+
+    @Test func expiredCompactionShowsPreCompactionState() throws {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let startedAt = nowMs - Agent.compactionTimeoutMs - 1000
+        var stuck = Agent.fixture(
+            sessionId: "cmp-stuck", pid: 740, status: .compacting,
+            updatedAt: startedAt, statusChangedAt: startedAt
+        )
+        stuck.preCompact = PreCompactState(status: .waiting, waitReason: "done", statusChangedAt: 1000)
+        var running = Agent.fixture(
+            sessionId: "cmp-running", pid: 741, status: .compacting,
+            updatedAt: nowMs, statusChangedAt: nowMs
+        )
+        running.preCompact = PreCompactState(status: .waiting, waitReason: "done", statusChangedAt: 1000)
+        for agent in [stuck, running] {
+            try JSONEncoder().encode(agent).write(to: tmpDir.appendingPathComponent("\(agent.sessionId).json"))
+        }
+
+        let store = AgentStore(statusDirectory: tmpDir, enableWatcher: false, isProcessAlive: { _ in true })
+        let loadedStuck = store.agents.first { $0.sessionId == "cmp-stuck" }
+        #expect(loadedStuck?.status == .waiting)
+        #expect(loadedStuck?.waitReason == "done")
+        #expect(loadedStuck?.statusChangedAt == 1000)
+        #expect(store.agents.first { $0.sessionId == "cmp-running" }?.status == .compacting)
+    }
+
+    @Test func backgroundCompactionKeepsSnooze() throws {
+        let idle = Agent.fixture(sessionId: "cmp-snz", pid: 742, status: .waiting, waitReason: "done", statusChangedAt: 1000)
+        let file = tmpDir.appendingPathComponent("\(idle.sessionId).json")
+        try JSONEncoder().encode(idle).write(to: file)
+        let store = AgentStore(statusDirectory: tmpDir, enableWatcher: false, isProcessAlive: { _ in true })
+        store.snooze(idle, for: .untilNextMessage)
+
+        var compacting = idle
+        compacting.status = .compacting
+        compacting.statusChangedAt = 2000
+        compacting.preCompact = PreCompactState(status: .waiting, waitReason: "done", statusChangedAt: 1000)
+        try JSONEncoder().encode(compacting).write(to: file)
+        store.reload()
+        #expect(store.snoozedSessionIds.contains(idle.id))
+
+        try JSONEncoder().encode(idle).write(to: file)
+        store.reload()
+        #expect(store.snoozedSessionIds.contains(idle.id))
     }
 
     @Test func buildsChildRelationshipsFromParentSessionId() throws {

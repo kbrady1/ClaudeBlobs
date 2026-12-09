@@ -2,6 +2,9 @@ import Testing
 import Foundation
 @testable import ClaudeBlobsLib
 
+/// Main actor: `AgentStore` applies orchestrate snapshots on the main run loop,
+/// so tests that call `reload()` must run there too or they race the sink.
+@MainActor
 @Suite("OrchestrateRegistry")
 struct OrchestrateRegistryTests {
     // MARK: - Fixtures
@@ -290,6 +293,34 @@ struct OrchestrateRegistryTests {
 
         // The unit merged, so the developer gets the worker back.
         #expect(!store.isOrchestrated(worker))
+    }
+
+    /// A paused unit comes back to the developer but still belongs to its run,
+    /// so it keeps the link badge without being hidden or unlinkable.
+    @Test func pausedWorkerStaysLinkedButIsNotDriven() throws {
+        let dir = try tempDir("orch-store")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let statusDir = dir.appendingPathComponent("status")
+        try FileManager.default.createDirectory(at: statusDir, withIntermediateDirectories: true)
+
+        let url = try writeRun(in: dir, units: [
+            ("ENG-1", "verify", "term-paused", nil, true),
+            ("ENG-2", "done", "term-done", nil, false),
+        ])
+        let store = AgentStore(statusDirectory: statusDir, enableWatcher: false, isProcessAlive: { _ in true })
+        store.orchestrateStore = OrchestrateStore(
+            registryURL: url, enableWatcher: false, isProcessAlive: { _ in true }
+        )
+        let paused = Agent.fixture(sessionId: "paused", pid: 1, status: .waiting, supersetTerminal: "term-paused", updatedAt: now)
+        let merged = Agent.fixture(sessionId: "merged", pid: 2, status: .waiting, supersetTerminal: "term-done", updatedAt: now)
+        for agent in [paused, merged] {
+            try JSONEncoder().encode(agent).write(to: statusDir.appendingPathComponent("\(agent.sessionId).json"))
+        }
+        store.reload()
+
+        #expect(store.isOrchestrateLinked(paused))
+        #expect(!store.isOrchestrated(paused))
+        #expect(!store.isOrchestrateLinked(merged))
     }
 
     /// A worker spawned before its daemon registered the terminal is not

@@ -10,6 +10,9 @@ struct ExpandedView: View {
     /// Sessions an /orchestrate run is driving. Dimmed like a snoozed blob and
     /// badged with the orchestrated accent icon.
     var orchestratedIds: Set<String> = []
+    /// Sessions in a live `/orchestrate` run, driven or handed back. They show
+    /// the link badge; only `orchestratedIds` can be unlinked.
+    var orchestrateLinkedIds: Set<String> = []
     var snoozeUntil: [String: Date] = [:]
     var indefiniteSnoozeIds: Set<String> = []
     var notifiedIds: Set<String> = []
@@ -27,6 +30,11 @@ struct ExpandedView: View {
     let onAgentClick: (Agent) -> Void
     var onRequestSnooze: ((Agent) -> Void)?
     let onSnooze: (Agent, SnoozeDuration) -> Void
+    /// Hover-X on the orchestrated chain badge asks for an unlink duration.
+    var onRequestUnlink: ((Agent) -> Void)?
+    var onUnlink: ((Agent, SnoozeDuration) -> Void)?
+    /// True when the open duration picker unlinks instead of snoozing.
+    var snoozePickerIsUnlink: Bool = false
     var snoozePickerAgent: Agent?
     var snoozePickerIndex: Int = 0
     var onSnoozePickerCancel: (() -> Void)?
@@ -49,6 +57,17 @@ struct ExpandedView: View {
     /// Reports how many card rows are currently shown so the host panel can
     /// resize. Called on appear and whenever the overflow rows expand.
     var onRowCountChange: ((Int) -> Void)?
+    /// HUD tag filter. The filter button shows while the filter is active or
+    /// the filter popover is open.
+    var tags: [AgentTag] = []
+    var tagFilter = TagFilter()
+    var isShowingTagFilter: Bool = false
+    var tagFilterIndex: Int = 0
+    var onRequestTagFilter: (() -> Void)?
+    var onToggleTagFilter: ((String) -> Void)?
+    var onToggleUntaggedFilter: (() -> Void)?
+    var onClearTagFilter: (() -> Void)?
+    var onTagFilterCancel: (() -> Void)?
     @Environment(\.notchInset) private var notchInset
     @State private var renamingAgent: Agent?
     @State private var renameText: String = ""
@@ -111,37 +130,17 @@ struct ExpandedView: View {
         endRename()
     }
 
+    /// True when the single row shows the "+n" overflow button. The tag filter
+    /// button then sits under it in the same column.
+    private var showsOverflowButton: Bool {
+        !showAllRows && displayAgents.count > Self.cardsPerRow
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if showAllRows {
-                ForEach(Array(agentRows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(row, id: \.agent.id) { entry in
-                            cardButton(entry.agent, index: entry.index)
-                        }
-                    }
-                }
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(displayAgents.prefix(Self.cardsPerRow).enumerated()), id: \.element.id) { index, agent in
-                        cardButton(agent, index: index)
-                    }
-                    if displayAgents.count > Self.cardsPerRow {
-                        Button {
-                            withAnimation(.spring(duration: 0.35, bounce: 0.1)) {
-                                showAllRows = true
-                            }
-                        } label: {
-                            Text("+\(displayAgents.count - Self.cardsPerRow)")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.secondary)
-                                .frame(width: 40)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Show all sessions")
-                    }
-                }
+        HStack(alignment: .top, spacing: 12) {
+            cardRows
+            if !showsOverflowButton {
+                tagFilterButton
             }
         }
         .onAppear {
@@ -149,6 +148,7 @@ struct ExpandedView: View {
             onRowCountChange?(visibleRowCount)
         }
         .onChange(of: showAllRows) { _ in onRowCountChange?(visibleRowCount) }
+        .onChange(of: agentRows.count) { _ in onRowCountChange?(visibleRowCount) }
         .onChange(of: selectedIndex) { _ in showPermissionHintIfNeeded() }
         .onChange(of: agents.map(\.status)) { _ in
             // Auto-dismiss permission popover if agent leaves permission state
@@ -165,40 +165,38 @@ struct ExpandedView: View {
         .padding(12)
         .background(
             Group {
-                if !displayAgents.isEmpty {
-                    ZStack {
-                        let shape = UnevenRoundedRectangle(
-                            topLeadingRadius: 0,
-                            bottomLeadingRadius: 20,
-                            bottomTrailingRadius: 20,
-                            topTrailingRadius: 0
-                        )
-                        switch backgroundStyle {
-                        case .color(let color):
-                            shape.fill(color)
-                        case .material:
+                ZStack {
+                    let shape = UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 20,
+                        bottomTrailingRadius: 20,
+                        topTrailingRadius: 0
+                    )
+                    switch backgroundStyle {
+                    case .color(let color):
+                        shape.fill(color)
+                    case .material:
+                        shape.fill(.ultraThinMaterial)
+                    case .glass:
+                        if #available(macOS 26.0, *) {
+                            shape
+                                .fill(.clear)
+                                .glassEffect(.regular, in: shape)
+                        } else {
                             shape.fill(.ultraThinMaterial)
-                        case .glass:
-                            if #available(macOS 26.0, *) {
-                                shape
-                                    .fill(.clear)
-                                    .glassEffect(.regular, in: shape)
-                            } else {
-                                shape.fill(.ultraThinMaterial)
-                            }
-                        case .glassClear:
-                            if #available(macOS 26.0, *) {
-                                shape
-                                    .fill(.clear)
-                                    .glassEffect(.clear, in: shape)
-                            } else {
-                                shape.fill(.ultraThinMaterial)
-                            }
                         }
-                        if !backgroundStyle.isGlass {
-                            BorderShape()
-                                .stroke(borderColor, lineWidth: 1)
+                    case .glassClear:
+                        if #available(macOS 26.0, *) {
+                            shape
+                                .fill(.clear)
+                                .glassEffect(.clear, in: shape)
+                        } else {
+                            shape.fill(.ultraThinMaterial)
                         }
+                    }
+                    if !backgroundStyle.isGlass {
+                        BorderShape()
+                            .stroke(borderColor, lineWidth: 1)
                     }
                 }
             }
@@ -206,6 +204,99 @@ struct ExpandedView: View {
             // few pixels so glassEffect's intrinsic top border is clipped off-screen.
             .padding(.top, -(notchInset + (backgroundStyle.isGlass ? 4 : 0)))
         )
+    }
+
+    /// Card rows: a single row with a "+n" overflow button, or every row.
+    private var cardRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if displayAgents.isEmpty && tagFilter.isActive {
+                Text("No sessions match the tag filter")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .frame(height: 44)
+            } else if showAllRows {
+                ForEach(Array(agentRows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(row, id: \.agent.id) { entry in
+                            cardButton(entry.agent, index: entry.index)
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(displayAgents.prefix(Self.cardsPerRow).enumerated()), id: \.element.id) { index, agent in
+                        cardButton(agent, index: index)
+                    }
+                    if showsOverflowButton {
+                        // "+n" at the top, tag filter at the bottom of the row.
+                        VStack(spacing: 4) {
+                            Button {
+                                withAnimation(.spring(duration: 0.35, bounce: 0.1)) {
+                                    showAllRows = true
+                                }
+                            } label: {
+                                Text("+\(displayAgents.count - Self.cardsPerRow)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                    .frame(width: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Show all sessions")
+                            Spacer(minLength: 0)
+                            tagFilterButton
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
+                }
+                // Lets the trailing column stretch to the height of the cards.
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Filter icon with the active tag colours. Anchors the tag filter popover.
+    private var tagFilterButton: some View {
+        Button { onRequestTagFilter?() } label: {
+            VStack(spacing: 4) {
+                Image(systemName: tagFilter.isActive
+                      ? "line.3.horizontal.decrease.circle.fill"
+                      : "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 14))
+                    .foregroundColor(tagFilter.isActive ? .primary : .secondary.opacity(0.7))
+                HStack(spacing: 2) {
+                    ForEach(tags.filter { tagFilter.tagIds.contains($0.id) }) { tag in
+                        Circle().fill(tag.color).frame(width: 5, height: 5)
+                    }
+                    if tagFilter.untagged {
+                        Circle().fill(Color(white: 0.6)).frame(width: 5, height: 5)
+                    }
+                }
+            }
+            .frame(minWidth: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tagFilterHelpText)
+        .popover(isPresented: Binding(
+            get: { isShowingTagFilter },
+            set: { if !$0 { onTagFilterCancel?() } }
+        )) {
+            TagFilterPopover(
+                tags: tags,
+                filter: tagFilter,
+                highlightedIndex: tagFilterIndex,
+                onToggleTag: { onToggleTagFilter?($0) },
+                onToggleUntagged: { onToggleUntaggedFilter?() },
+                onClear: { onClearTagFilter?() }
+            )
+        }
+    }
+
+    private var tagFilterHelpText: String {
+        var names = tags.filter { tagFilter.tagIds.contains($0.id) }.map(\.name)
+        if tagFilter.untagged { names.append("Untagged") }
+        return names.isEmpty ? "Tag filter (T)" : "Showing \(names.joined(separator: ", ")) (T)"
     }
 
     /// A single tappable agent card with its rename / permission / status-override popovers.
@@ -379,7 +470,7 @@ struct ExpandedView: View {
                         isCronSession: cronSessionIds.contains(agent.id),
                         isScheduledWakeup: agent.isScheduledWakeup,
                         isMonitorActive: agent.isMonitorActive,
-                        isOrchestrated: orchestratedIds.contains(agent.id),
+                        isOrchestrated: orchestrateLinkedIds.contains(agent.id),
                         isTaskJustCompleted: agent.isTaskJustCompleted,
                         isInterrupted: agent.isInterrupted,
                         isToolFailure: agent.isToolFailure,
@@ -388,9 +479,19 @@ struct ExpandedView: View {
                         appIconShowsBorder: true,
                         useGlassBlob: true,
                         onClockDismiss: onDismissClock.map { dismiss in { dismiss(agent) } },
-                        clockDismissed: dismissedClockIds.contains(agent.id)
+                        clockDismissed: dismissedClockIds.contains(agent.id),
+                        onOrchestrateUnlink: orchestratedIds.contains(agent.id)
+                            ? onRequestUnlink.map { request in { request(agent) } } : nil
                     )
                     .frame(width: 48, height: 44)
+                    .popover(isPresented: Binding(
+                        get: { snoozePickerIsUnlink && snoozePickerAgent?.id == agent.id },
+                        set: { if !$0 { onSnoozePickerCancel?() } }
+                    )) {
+                        SnoozeDurationPopover(title: "Unlink for\u{2026}", highlightedIndex: snoozePickerIndex) { duration in
+                            onUnlink?(agent, duration)
+                        }
+                    }
 
                     // Uniform spacer for child blobs area; overlay actual blobs with offset
                     if anyAgentHasChildren {
@@ -436,7 +537,7 @@ struct ExpandedView: View {
                     .buttonStyle(.plain)
                     .help("Snooze\u{2026}")
                     .popover(isPresented: Binding(
-                        get: { snoozePickerAgent?.id == agent.id },
+                        get: { !snoozePickerIsUnlink && snoozePickerAgent?.id == agent.id },
                         set: { if !$0 { onSnoozePickerCancel?() } }
                     )) {
                         SnoozeDurationPopover(highlightedIndex: snoozePickerIndex) { duration in

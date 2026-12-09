@@ -193,6 +193,23 @@ struct HookScriptTests {
             #expect(pid > 0)
         }
 
+        @Test("compact source keeps the existing status file")
+        func compactKeepsStatusFile() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "compacting")
+            existing["lastMessage"] = "kept"
+            let r = try h.runHook("hook-session-start.sh", input: ["source": "compact"], existingStatus: existing)
+            #expect(r.status?["status"] as? String == "compacting")
+            #expect(r.status?["lastMessage"] as? String == "kept")
+        }
+
+        @Test("compact source creates the status file when it is missing")
+        func compactCreatesMissingFile() throws {
+            let h = try HookTestHelper()
+            let r = try h.runHook("hook-session-start.sh", input: ["source": "compact"])
+            #expect(r.status?["status"] as? String == "starting")
+        }
+
         @Test("null cwd and agentType when omitted")
         func nullOptionalFields() throws {
             let h = try HookTestHelper()
@@ -1187,6 +1204,29 @@ struct HookScriptTests {
             let r = try h.runHook("hook-pre-compact.sh", input: [:], existingStatus: makeWorkingStatus())
             #expect(r.status?["status"] as? String == "compacting")
         }
+
+        @Test("saves the pre-compaction status, waitReason, and statusChangedAt")
+        func savesPreCompactState() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "waiting")
+            existing["waitReason"] = "question"
+            existing["statusChangedAt"] = 1000
+            let r = try h.runHook("hook-pre-compact.sh", input: [:], existingStatus: existing)
+            let saved = r.status?["preCompact"] as? [String: Any]
+            #expect(saved?["status"] as? String == "waiting")
+            #expect(saved?["waitReason"] as? String == "question")
+            #expect(saved?["statusChangedAt"] as? Int == 1000)
+        }
+
+        @Test("a second PreCompact keeps the first saved state")
+        func keepsFirstSavedState() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "compacting")
+            existing["preCompact"] = ["status": "waiting", "waitReason": "done", "statusChangedAt": 1000]
+            let r = try h.runHook("hook-pre-compact.sh", input: [:], existingStatus: existing)
+            let saved = r.status?["preCompact"] as? [String: Any]
+            #expect(saved?["status"] as? String == "waiting")
+        }
     }
 
     @Suite("hook-post-compact")
@@ -1198,6 +1238,59 @@ struct HookScriptTests {
             let r = try h.runHook("hook-post-compact.sh", input: [:], existingStatus: existing)
             #expect(r.status?["status"] as? String == "working")
             #expect(r.status?["waitReason"] is NSNull)
+        }
+
+        @Test("background compaction restores the idle state and its timestamp")
+        func restoresIdleState() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "compacting")
+            existing["lastMessage"] = "Done with the refactor"
+            existing["preCompact"] = ["status": "waiting", "waitReason": "done", "statusChangedAt": 1000]
+            let r = try h.runHook("hook-post-compact.sh", input: [:], existingStatus: existing)
+            #expect(r.status?["status"] as? String == "waiting")
+            #expect(r.status?["waitReason"] as? String == "done")
+            #expect(r.status?["statusChangedAt"] as? Int == 1000)
+            #expect(r.status?["lastMessage"] as? String == "Done with the refactor")
+            #expect(r.status?["preCompact"] == nil)
+        }
+
+        @Test("mid-turn compaction restores working")
+        func restoresWorking() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "compacting")
+            existing["preCompact"] = ["status": "working", "waitReason": NSNull(), "statusChangedAt": 1000]
+            let r = try h.runHook("hook-post-compact.sh", input: [:], existingStatus: existing)
+            #expect(r.status?["status"] as? String == "working")
+            #expect(r.status?["preCompact"] == nil)
+        }
+
+        @Test("keeps a status that a later hook already set")
+        func keepsNewerStatus() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "working")
+            existing["preCompact"] = ["status": "waiting", "waitReason": "done", "statusChangedAt": 1000]
+            let r = try h.runHook("hook-post-compact.sh", input: [:], existingStatus: existing)
+            #expect(r.status?["status"] as? String == "working")
+            #expect(r.status?["preCompact"] == nil)
+        }
+
+        @Test("full background compaction sequence returns to the idle state")
+        func fullSequence() throws {
+            let h = try HookTestHelper()
+            var existing = makeStatus(status: "waiting")
+            existing["waitReason"] = "question"
+            existing["lastMessage"] = "Which option do you want?"
+            existing["firstPrompt"] = "Plan the migration"
+            existing["statusChangedAt"] = 1000
+            try h.runHook("hook-pre-compact.sh", input: ["trigger": "auto"], existingStatus: existing)
+            let mid = try h.runHook("hook-session-start.sh", input: ["source": "compact"])
+            #expect(mid.status?["status"] as? String == "compacting")
+            let r = try h.runHook("hook-post-compact.sh", input: ["trigger": "auto"])
+            #expect(r.status?["status"] as? String == "waiting")
+            #expect(r.status?["waitReason"] as? String == "question")
+            #expect(r.status?["lastMessage"] as? String == "Which option do you want?")
+            #expect(r.status?["firstPrompt"] as? String == "Plan the migration")
+            #expect(r.status?["statusChangedAt"] as? Int == 1000)
         }
     }
 

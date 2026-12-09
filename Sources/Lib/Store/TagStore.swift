@@ -8,6 +8,8 @@ final class TagStore: ObservableObject {
     /// Empty, with `filterUntagged` false, means show everything.
     @Published private(set) var activeFilterTagIds: Set<String> = []
     @Published private(set) var filterUntagged: Bool = false
+    /// The HUD's own tag filter. It is separate from the board filter above.
+    @Published private(set) var hudFilter = TagFilter()
     @Published private(set) var inferenceAttempted: Set<String> = []
     @Published var inferenceEnabled: Bool = true {
         didSet { save() }
@@ -27,6 +29,8 @@ final class TagStore: ObservableObject {
         var filterUntagged: Bool
         var inferenceAttempted: [String]
         var inferenceEnabled: Bool
+        /// Optional so files saved before the HUD filter existed still decode.
+        var hudFilter: TagFilter?
     }
 
     static var defaultFileURL: URL {
@@ -54,6 +58,7 @@ final class TagStore: ObservableObject {
         filterUntagged = snapshot.filterUntagged
         inferenceAttempted = Set(snapshot.inferenceAttempted)
         inferenceEnabled = snapshot.inferenceEnabled
+        hudFilter = snapshot.hudFilter ?? TagFilter()
     }
 
     private func save() {
@@ -63,7 +68,8 @@ final class TagStore: ObservableObject {
             activeFilterTagIds: Array(activeFilterTagIds).sorted(),
             filterUntagged: filterUntagged,
             inferenceAttempted: Array(inferenceAttempted).sorted(),
-            inferenceEnabled: inferenceEnabled
+            inferenceEnabled: inferenceEnabled,
+            hudFilter: hudFilter
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -113,6 +119,7 @@ final class TagStore: ObservableObject {
             if assignments[key]?.isEmpty == true { assignments.removeValue(forKey: key) }
         }
         activeFilterTagIds.remove(id)
+        hudFilter.tagIds.remove(id)
         save()
     }
 
@@ -244,6 +251,23 @@ final class TagStore: ObservableObject {
         let current = assignments(for: sessionId)
         if current.isEmpty { return filterUntagged }
         return current.contains { activeFilterTagIds.contains($0.tagId) }
+    }
+
+    // MARK: - HUD filter
+
+    func toggleHUDFilter(tagId: String) {
+        hudFilter.toggle(tagId: tagId)
+        save()
+    }
+
+    func toggleHUDUntaggedFilter() {
+        hudFilter.toggleUntagged()
+        save()
+    }
+
+    func clearHUDFilter() {
+        hudFilter.clear()
+        save()
     }
 
     // MARK: - Cleanup
