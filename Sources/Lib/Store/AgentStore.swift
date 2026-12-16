@@ -107,7 +107,7 @@ final class AgentStore: ObservableObject {
         let subs = subAgentIds
         var result = agents.filter {
             guard !snoozedSessionIds.contains($0.id), !subs.contains($0.id) else { return false }
-            guard matchesHUDTagFilter($0) else { return false }
+            guard matchesHUDTagFilter($0), !isHiddenAsIdle($0) else { return false }
             // The loop, monitor, working, and orchestrated-worker rules never
             // hide an orchestrator. The Conductor still can, because it reads
             // whether the orchestrator's last message needs the developer.
@@ -215,13 +215,13 @@ final class AgentStore: ObservableObject {
         return agents.filter { !subs.contains($0.id) }
     }
 
-    /// Top-level agents that pass the HUD tag filter, sorted with snoozed and
-    /// quiet cron sessions at the end.
+    /// Top-level agents that pass the HUD tag filter and are not hidden as
+    /// idle, sorted with snoozed and quiet cron sessions at the end.
     var sortedTopLevelAgents: [Agent] {
         let snoozed = snoozedSessionIds
         let prioritySort = sortByPriority
         let conductorSort = usesConductorOrder
-        return topLevelAgents.filter { matchesHUDTagFilter($0) }.sorted { a, b in
+        return topLevelAgents.filter { matchesHUDTagFilter($0) && !isHiddenAsIdle($0) }.sorted { a, b in
             let aDemoted = snoozed.contains(a.id) || isAutoDemoted(a)
             let bDemoted = snoozed.contains(b.id) || isAutoDemoted(b)
             if aDemoted != bDemoted { return !aDemoted }
@@ -587,6 +587,27 @@ final class AgentStore: ObservableObject {
 
     @Published var hideWorkingAgents: Bool = UserDefaults.standard.bool(forKey: "hideWorkingAgents") {
         didSet { UserDefaults.standard.set(hideWorkingAgents, forKey: "hideWorkingAgents") }
+    }
+
+    /// Hides sessions that have passed the "Idle After" time
+    /// (`AgentStaleness.idleThreshold`), the gray X-eyed blobs. Off by
+    /// default. The menu toggle saves it, not this property, so a test that
+    /// turns it on does not leak the setting into other tests running in the
+    /// same process.
+    @Published var hideIdleAgents: Bool = UserDefaults.standard.bool(forKey: "hideIdleAgents")
+
+    /// Whether "Hide Idle Agents" removes this session from the HUD. Activity
+    /// is the newest `updatedAt` of the session and its sub-agents, so a parent
+    /// waiting on a busy sub-agent stays visible. A session asking for
+    /// permission or with open "Needs you" cards is never hidden. Any new hook
+    /// write refreshes `updatedAt`, which brings the session back.
+    func isHiddenAsIdle(_ agent: Agent, now: Date = Date()) -> Bool {
+        guard hideIdleAgents else { return false }
+        if agent.hasOrchestrateNeedsYou { return false }
+        if effectiveStatus(of: agent) == .permission { return false }
+        let lastActivity = children(of: agent.id).map(\.updatedAt).reduce(agent.updatedAt, max)
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        return nowMs - lastActivity > AgentStaleness.idleThreshold * 1000
     }
 
     @Published var hideWhileCollapsed: Bool = UserDefaults.standard.bool(forKey: "hideWhileCollapsed") {
