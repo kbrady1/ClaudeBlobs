@@ -45,6 +45,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var hideWhileCollapsedMenuItem: NSMenuItem!
     private var hideWorkingMenuItem: NSMenuItem!
+    private var hideIdleMenuItem: NSMenuItem!
     private var sortByPriorityMenuItem: NSMenuItem!
     private var conductorHUDMenuItem: NSMenuItem!
     private var prominentStateChangesMenuItem: NSMenuItem!
@@ -183,6 +184,12 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hideWorkingMenuItem.target = self
         hideWorkingMenuItem.state = store.hideWorkingAgents ? .on : .off
         agentDisplayMenu.addItem(hideWorkingMenuItem)
+
+        hideIdleMenuItem = NSMenuItem(title: "Hide Idle Agents", action: #selector(toggleHideIdle), keyEquivalent: "")
+        hideIdleMenuItem.target = self
+        hideIdleMenuItem.state = store.hideIdleAgents ? .on : .off
+        hideIdleMenuItem.toolTip = "Hide sessions with no activity for the Idle After time. A session asking for permission stays visible."
+        agentDisplayMenu.addItem(hideIdleMenuItem)
 
         sortByPriorityMenuItem = NSMenuItem(title: "Sort by Priority", action: #selector(toggleSortByPriority), keyEquivalent: "")
         sortByPriorityMenuItem.target = self
@@ -1113,6 +1120,12 @@ public class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleHideWorking() {
         store.hideWorkingAgents.toggle()
         hideWorkingMenuItem.state = store.hideWorkingAgents ? .on : .off
+    }
+
+    @objc private func toggleHideIdle() {
+        store.hideIdleAgents.toggle()
+        UserDefaults.standard.set(store.hideIdleAgents, forKey: "hideIdleAgents")
+        hideIdleMenuItem.state = store.hideIdleAgents ? .on : .off
     }
 
     @objc private func toggleSortByPriority() {
